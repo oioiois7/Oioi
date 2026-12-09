@@ -97,8 +97,8 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- y=20 / 300Hz / SetOwner3:Detroit1 / 몸전체 고정
--- ★ Grab 타이밍 조정 (안정적으로 끌고 오기)
+-- y=20 / 300Hz / SetOwner2:Detroit1 / 안정화 강화
+-- ★ BodyPosition 비주얼 버그 수정 (grab 후에만 적용)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -130,64 +130,101 @@ KickTab:CreateInput({
 })
 
 --=============================================
--- ★ Grab 시퀀스 (초기 Grab & 재그랩 공용)
--- ★ 타이밍 조정: 각 단계 사이 wait 추가로 안정적 grab
+-- ★ BodyPosition/BodyGyro 전체 적용 함수 (P/D 강화)
+--=============================================
+local function applyBodyPosition(tChar, targetPos)
+    if not tChar then return end
+    for _, part in pairs(tChar:GetChildren()) do
+        if part:IsA("BasePart") then
+            for _, v in pairs(part:GetChildren()) do
+                if v.Name == "KickBodyPos" or v.Name == "KickBodyGyro" then
+                    v:Destroy()
+                end
+            end
+            
+            local bp = Instance.new("BodyPosition")
+            bp.Name     = "KickBodyPos"
+            bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            bp.P        = 2000000   -- ★ 강화 (1000000 → 2000000)
+            bp.D        = 10000     -- ★ 강화 (5000 → 10000)
+            bp.Position = targetPos
+            bp.Parent   = part
+            
+            local bg = Instance.new("BodyGyro")
+            bg.Name      = "KickBodyGyro"
+            bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+            bg.P         = 2000000  -- ★ 강화
+            bg.D         = 10000    -- ★ 강화
+            bg.CFrame    = CFrame.Angles(0, 0, 0)
+            bg.Parent    = part
+        end
+    end
+end
+
+--=============================================
+-- ★ Grab 시퀀스 (비주얼 버그 수정)
+-- ★ Grab CFrame에 위치 오프셋 넣지 않음 (lookAt만 사용)
+-- ★ BodyPosition은 grab + 텔레포트 완료 후 적용
 --=============================================
 local function grabAndBringBack(myChar, myHRP, tChar, tHRP)
-    if not (myChar and myHRP and tChar and tHRP) then return end
-    if not (myHRP.Parent and tHRP.Parent) then return end
+    if not (myChar and myHRP and tChar and tHRP) then return false end
+    if not (myHRP.Parent and tHRP.Parent) then return false end
     
     local originalCF  = myHRP.CFrame
     local originalPos = originalCF.Position
     local torso = tChar:FindFirstChild("Torso") or tChar:FindFirstChild("UpperTorso")
     
-    -- ★ 1. 상대 등 뒤로 이동 후 안정화 대기 (텔레포트 리플리케이션 반영)
+    -- 1. 상대 등 뒤로 이동
     pcall(function() myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 0, 5)) end)
-    task.wait(0.08)
+    task.wait(0.1)
     
-    -- ★ 2. Grab burst - 10프레임 × 3발, 프레임간 0.03초 (여유 있게 소유권 획득)
-    for frame = 1, 10 do
-        if not kickLoopRunning then break end
-        if not (tHRP and tHRP.Parent) then break end
+    -- 2. ★ Grab 버스트 (lookAt CFrame만 사용, 위치 오프셋 X)
+    --    → 서버에서 상대 위치를 강제로 옮기지 않아 비주얼 글리치 없음
+    for attempt = 1, 15 do
+        if not kickLoopRunning then return false end
+        if not (tHRP and tHRP.Parent and myHRP and myHRP.Parent) then return false end
         
-        local grabCF = CFrame.new(tHRP.Position + Vector3.new(0, 20, 0))
+        -- ★ 위치 이동 없는 lookAt CFrame (원본 F키 방식과 동일)
+        local lookCF = CFrame.lookAt(myHRP.Position, tHRP.Position)
         
-        -- Torso에 2발
-        if torso and torso.Parent then
-            for _ = 1, 2 do
-                pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(torso, grabCF)
-                end)
-            end
-        end
-        -- HRP에 1발
-        if tHRP.Parent then
-            pcall(function()
-                rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, grabCF)
-            end)
-        end
-        
-        task.wait(0.03)  -- ★ 프레임간 타이밍 (여유)
-    end
-    
-    -- ★ 3. 소유권 잠깐 유지 후 텔레포트
-    task.wait(0.05)
-    if kickLoopRunning and tHRP.Parent then
         pcall(function()
-            tHRP.CFrame = CFrame.new(originalPos + Vector3.new(0, 20, 0))
-            tHRP.AssemblyLinearVelocity  = Vector3.zero
-            tHRP.AssemblyAngularVelocity = Vector3.zero
+            if torso and torso.Parent then
+                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
+                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
+            end
+            if tHRP.Parent then
+                rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, lookCF)
+            end
         end)
+        
+        task.wait(0.025)
     end
     
-    -- ★ 4. BodyPosition이 잡을 시간 확보 (핵심!)
-    task.wait(0.12)
+    if not kickLoopRunning then return false end
+    if not (tHRP and tHRP.Parent) then return false end
     
-    -- ★ 5. 내 원래 위치로 복귀
-    if myHRP and myHRP.Parent then
-        pcall(function() myChar:PivotTo(originalCF) end)
-    end
+    -- 3. ★ Grab 완료 후 → BodyPosition 적용 (이제 내가 소유권 가짐)
+    local kickPos = originalPos + Vector3.new(0, 20, 0)
+    applyBodyPosition(tChar, kickPos)
+    
+    -- 4. BodyPosition 활성화 대기 (아주 짧게)
+    task.wait(0.04)
+    
+    -- 5. 상대를 내 위치 y=20 위로 텔레포트 (BodyPosition과 동일 좌표)
+    pcall(function()
+        tHRP.CFrame = CFrame.new(kickPos)
+        tHRP.AssemblyLinearVelocity  = Vector3.zero
+        tHRP.AssemblyAngularVelocity = Vector3.zero
+    end)
+    
+    -- 6. BodyPosition이 붙잡을 시간 확보
+    task.wait(0.1)
+    
+    -- 7. 내 원래 위치로 복귀
+    pcall(function() myChar:PivotTo(originalCF) end)
     task.wait(0.05)
+    
+    return true
 end
 
 local function startKickLoop()
@@ -213,6 +250,10 @@ local function startKickLoop()
         
         grabAndBringBack(myChar, myHRP, tChar, tHRP)
         
+        -- ★★★ 캐시 (매 프레임 GetChildren 호출 방지 → 부드러움) ★★★
+        local cachedParts = {}
+        local cachedBP    = {}
+        
         -- ★ 메인 킥 루프 (y=20 고정, 300Hz = 프레임당 5발)
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -234,6 +275,7 @@ local function startKickLoop()
             
             -- 26 스터드 이상 벌어지면 → 재그랩
             if dist > 26 then
+                -- BodyPosition 정리
                 for _, part in pairs(tChar2:GetChildren()) do
                     if part:IsA("BasePart") then
                         for _, v in pairs(part:GetChildren()) do
@@ -243,62 +285,42 @@ local function startKickLoop()
                         end
                     end
                 end
+                cachedParts = {}
+                cachedBP = {}
                 
                 grabAndBringBack(myChar2, myHRP2, tChar2, tHRP2)
                 continue
             end
             
-            -- ★ 고정 위치: y = 20
             local targetPos = myHRP2.Position + Vector3.new(0, 20, 0)
             
-            local bodyParts = {}
-            for _, v in pairs(tChar2:GetChildren()) do
-                if v:IsA("BasePart") then
-                    table.insert(bodyParts, v)
-                end
-            end
-            
-            -- ★ BodyPosition + BodyGyro 셋업 (강화: P=1000000, D=5000)
-            local needSetup = (#bodyParts > 0) and (not bodyParts[1]:FindFirstChild("KickBodyPos"))
-            if needSetup then
-                for _, part in ipairs(bodyParts) do
-                    for _, v in pairs(part:GetChildren()) do
-                        if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                           or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                            v:Destroy()
+            -- ★ 캐시 구축 (BodyPosition이 없으면 새로 적용)
+            if #cachedParts == 0 or not tHRP2:FindFirstChild("KickBodyPos") then
+                applyBodyPosition(tChar2, targetPos)
+                cachedParts = {}
+                cachedBP = {}
+                for _, part in pairs(tChar2:GetChildren()) do
+                    if part:IsA("BasePart") then
+                        local bp = part:FindFirstChild("KickBodyPos")
+                        if bp then
+                            table.insert(cachedParts, part)
+                            table.insert(cachedBP, bp)
                         end
                     end
-                    
-                    local bp = Instance.new("BodyPosition")
-                    bp.Name     = "KickBodyPos"
-                    bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-                    bp.P        = 1000000   -- ★ 강화 (500000 → 1000000)
-                    bp.D        = 5000      -- ★ 강화 (2500 → 5000)
-                    bp.Position = targetPos
-                    bp.Parent   = part
-                    
-                    local bg = Instance.new("BodyGyro")
-                    bg.Name      = "KickBodyGyro"
-                    bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-                    bg.P         = 1000000   -- ★ 강화
-                    bg.D         = 5000      -- ★ 강화
-                    bg.CFrame    = CFrame.Angles(0, 0, 0)
-                    bg.Parent    = part
                 end
             end
             
-            -- 물리 업데이트
-            for _, part in ipairs(bodyParts) do
-                local bp = part:FindFirstChild("KickBodyPos")
-                if bp then bp.Position = targetPos end
-                part.AssemblyLinearVelocity  = Vector3.zero
-                part.AssemblyAngularVelocity = Vector3.zero
+            -- ★ 물리 업데이트 (캐시 사용 → 초고속, 스터터링 X)
+            for i = 1, #cachedBP do
+                cachedBP[i].Position = targetPos
+                cachedParts[i].AssemblyLinearVelocity  = Vector3.zero
+                cachedParts[i].AssemblyAngularVelocity = Vector3.zero
             end
             
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            -- ★ 300Hz = 프레임당 5발 / SetOwner3:Detroit1 (4사이클)
+            -- ★ 300Hz = 프레임당 5발 / SetOwner2:Detroit1 (3사이클)
             local torso = tChar2:FindFirstChild("Torso")
                        or tChar2:FindFirstChild("UpperTorso")
                        or tHRP2
@@ -307,10 +329,10 @@ local function startKickLoop()
             
             for _ = 1, 5 do
                 kickCounter = kickCounter + 1
-                local mod = kickCounter % 4  -- ★ 4사이클 (3:1)
+                local mod = kickCounter % 3  -- ★ 3사이클 (2:1)
                 
-                if mod == 1 or mod == 2 or mod == 3 then
-                    -- ★ SetOwner x3
+                if mod == 1 or mod == 2 then
+                    -- ★ SetOwner x2
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
                     end)
@@ -347,7 +369,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / 300Hz / SetOwner3:Detroit1 / 안정 Grab)",
+    Name = "블롭맨 오너 킥 (y=20 / 300Hz / SetOwner2:Detroit1 / 비주얼 버그 수정)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -530,4 +552,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "300Hz + SetOwner3:Detroit1 + 안정 Grab + 강화 BodyPosition!", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "300Hz + SetOwner2:Detroit1 + 비주얼 버그 수정 + 캐시 최적화!", Duration = 3})
