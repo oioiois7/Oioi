@@ -19,8 +19,8 @@ local rs = ReplicatedStorage
 --=============================================
 -- [글로벌 설정]
 --=============================================
-local KICK_RANGE   = 27    -- ★ 이 거리 밖으로 나가면 상대한테 텔포
-local FIRE_BURST   = 12    -- ★ 프레임당 발사 수 (60fps × 12 × 4/7 ≈ 410Hz SetOwner)
+local KICK_RANGE = 27    -- ★ 범위 27 밖이면 상대한테 텔포
+local FIRE_BURST = 9     -- ★ 프레임당 발사 수 → SetOwner 약 308Hz (60fps × 9 × 4/7)
 
 --=============================================
 -- [UI 생성]
@@ -35,10 +35,10 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (SetOwner 4 : Detroit 3, 버스트 400Hz)
+-- [GRAB 탭] - F키 킥 그랩 (SetOwner 4 : Detroit 3 / 300Hz)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (SetOwner 4회 : Detroit 3회 / 400Hz) ===")
+GrabTab:CreateSection("=== 킥 그랩 (SetOwner 4회 : Detroit 3회 / 300Hz) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -70,7 +70,7 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            -- ★ 프레임당 12회 버스트 → SetOwner 약 410Hz, Detroit 약 300Hz
+            -- ★ 프레임당 9회 버스트 → SetOwner 약 308Hz, Detroit 약 231Hz
             for _ = 1, FIRE_BURST do
                 fCounter = fCounter + 1
                 local phase = ((fCounter - 1) % 7) + 1  -- 1~7 순환 (4 : 3)
@@ -93,7 +93,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (400Hz / 4:3)",
+    Name = "F키 조준 킥 그랩 (300Hz / 4:3)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -112,7 +112,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 400Hz)
+-- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 300Hz)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -217,7 +217,7 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★★★ 버스트 발사 (프레임당 12회 → 4:3 패턴 → SetOwner 약 410Hz) ★★★
+            -- ★★★ 버스트 발사 (프레임당 9회 → 4:3 패턴 → SetOwner 약 308Hz) ★★★
             for _ = 1, FIRE_BURST do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 7) + 1  -- 1~7 순환
@@ -236,7 +236,7 @@ local function startKickLoop()
                 end
             end
             
-            task.wait()  -- 1프레임 대기 (60fps 기준 12회 버스트 = ~720Hz 총, ~410Hz SetOwner)
+            task.wait()  -- 1프레임 대기
         end
     end)
 end
@@ -256,7 +256,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 고정 / 범위 27 텔포 / 400Hz)",
+    Name = "블롭맨 오너 킥 (y=20 고정 / 범위 27 텔포 / 300Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -271,7 +271,7 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [팔레트 레그돌 (Invis) - 기존 로직 유지]
+-- [팔레트 레그돌 (Invis) - 위아래 강타]
 --=============================================
 KickTab:CreateToggle({
     Name = "Pallet Ragdoll (Invis) - 위아래 강타",
@@ -436,4 +436,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "범위 27 텔포 + SetOwner 400Hz(4:3) 최적화 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "범위 27 텔포 + SetOwner 300Hz(4:3) 최적화 완료", Duration = 3})
