@@ -29,10 +29,10 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (66Hz 번갈아)
+-- [GRAB 탭] - F키 킥 그랩 (SetOwner 4 : Detroit 3)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (속도/고정력 최상) ===")
+GrabTab:CreateSection("=== 킥 그랩 (SetOwner 4회 : Detroit 3회) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -63,11 +63,15 @@ local function startFKeyAttack(targetPlayer)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
             fCounter = fCounter + 1
-            if fCounter % 2 == 0 then
+            local phase = ((fCounter - 1) % 7) + 1  -- 1~7 순환
+            
+            if phase <= 4 then
+                -- ★ SetNetworkOwner 4회 (상대 몸통에 호출)
                 pcall(function()
                     rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, CFrame.lookAt(myRoot.Position, tgtRoot.Position))
                 end)
             else
+                -- ★ Detroit 3회 (상대 몸통에 호출)
                 pcall(function()
                     rs.GrabEvents.CreateGrabLine:FireServer(tgtRoot, CFrame.new())
                     rs.GrabEvents.DestroyGrabLine:FireServer(tgtRoot)
@@ -78,7 +82,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩",
+    Name = "F키 조준 킥 그랩 (4:3 교대)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -96,11 +100,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥
--- y=20 / SetOwner4:Detroit3
--- ★ PreSimulation 사용 → SetOwner가 물리보다 먼저 적용 (1프레임 빨라짐)
--- ★ SetOwner 4발 즉시 / Detroit 3발은 defer (SetOwner 지연 방지)
--- 총 7발/프레임 = 420/sec (~400선 유지)
+-- [KICK 탭] - 블롭맨 오너 킥 (y=20, x=0 고정 + SetOwner 4 : Detroit 3)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -131,157 +131,119 @@ KickTab:CreateInput({
     end
 })
 
---=============================================
--- Grab 시퀀스 (초기 Grab & 재그랩 공용)
---=============================================
-local function grabAndBringBack(myChar, myHRP, tChar, tHRP)
-    if not (myChar and myHRP and tChar and tHRP) then return false end
-    if not (myHRP.Parent and tHRP.Parent) then return false end
-    
-    local originalCF  = myHRP.CFrame
-    local originalPos = originalCF.Position
-    local torso = tChar:FindFirstChild("Torso") or tChar:FindFirstChild("UpperTorso")
-    
-    pcall(function() myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 0, 5)) end)
-    task.wait(0.1)
-    
-    for attempt = 1, 15 do
-        if not kickLoopRunning then return false end
-        if not (tHRP and tHRP.Parent and myHRP and myHRP.Parent) then return false end
-        
-        local lookCF = CFrame.lookAt(myHRP.Position, tHRP.Position)
-        
-        pcall(function()
-            if torso and torso.Parent then
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-            end
-            if tHRP.Parent then
-                rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, lookCF)
-            end
-        end)
-        
-        task.wait(0.025)
-    end
-    
-    if not kickLoopRunning then return false end
-    if not (tHRP and tHRP.Parent) then return false end
-    
-    local kickPos = originalPos + Vector3.new(0, 20, 0)
-    
-    task.wait(0.04)
-    
-    pcall(function()
-        tHRP.CFrame = CFrame.new(kickPos)
-        tHRP.AssemblyLinearVelocity  = Vector3.zero
-        tHRP.AssemblyAngularVelocity = Vector3.zero
-    end)
-    
-    task.wait(0.1)
-    
-    pcall(function() myChar:PivotTo(originalCF) end)
-    task.wait(0.05)
-    
-    return true
-end
-
 local function startKickLoop()
-    if kickLoopRunning then return end
     kickLoopRunning = true
     kickCounter = 0
-    
     task.spawn(function()
-        if not selectedKickPlayer then kickLoopRunning = false; return end
-        
-        Rayfield:Notify({Title = "킥 준비", Content = "상대 뒤로 이동 중...", Duration = 1})
-        
-        local myChar = plr.Character
-        local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
-        local tChar  = selectedKickPlayer.Character
-        local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
-        
-        if not (myChar and myHRP and tHRP) then 
-            kickLoopRunning = false 
-            Rayfield:Notify({Title = "오류", Content = "캐릭터를 불러올 수 없습니다.", Duration = 2})
-            return 
-        end
-        
-        grabAndBringBack(myChar, myHRP, tChar, tHRP)
-        
-        -- ★ 메인 킥 루프 (PreSimulation = 물리 이전, SetOwner 1프레임 빨라짐)
         while kickLoopRunning do
             if not selectedKickPlayer then break end
             
-            local myChar2 = plr.Character
-            local myHRP2  = myChar2 and myChar2:FindFirstChild("HumanoidRootPart")
-            local tChar2  = selectedKickPlayer.Character
-            local tHRP2   = tChar2 and tChar2:FindFirstChild("HumanoidRootPart")
-            local tHum    = tChar2 and tChar2:FindFirstChild("Humanoid")
+            local myChar = plr.Character
+            local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            local tChar = selectedKickPlayer.Character
+            local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
+            local tHum = tChar and tChar:FindFirstChild("Humanoid")
             
-            if not (myChar2 and myHRP2 and myHRP2.Parent 
-                    and tHRP2 and tHRP2.Parent 
-                    and tHum and tHum.Health > 0) then
+            if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
                 task.wait(0.015)
                 continue
             end
             
-            local dist = (tHRP2.Position - myHRP2.Position).Magnitude
+            local dist = (tHRP.Position - myHRP.Position).Magnitude
             
-            if dist > 26 then
-                grabAndBringBack(myChar2, myHRP2, tChar2, tHRP2)
+            -- ★ FETCH: 거리가 30 이상이면 자신을 대상 쪽으로 텔레포트
+            if dist > 30 then
+                pcall(function()
+                    myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
+                end)
+                pcall(function()
+                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
+                end)
+                task.wait(0.015)
                 continue
             end
             
-            local targetPos = myHRP2.Position + Vector3.new(0, 20, 0)
+            -- ★ 고정 위치: 내 머리 바로 위 20스터드 (x=0, y=20)
+            local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
             
+            -- ★ AlignPosition / AlignOrientation (고정력 유지)
+            if not tHRP:FindFirstChild("KickAlign") then
+                for _, v in pairs(tHRP:GetChildren()) do
+                    if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                        v:Destroy()
+                    end
+                end
+                
+                local att0 = Instance.new("Attachment", tHRP)
+                att0.Name = "KickAtt0"
+                local att1 = Instance.new("Attachment", workspace.Terrain)
+                att1.Name = "KickAtt1"
+                
+                local alignPos = Instance.new("AlignPosition")
+                alignPos.Name = "KickAlign"
+                alignPos.Attachment0 = att0
+                alignPos.Attachment1 = att1
+                alignPos.MaxForce = math.huge
+                alignPos.Responsiveness = 300
+                alignPos.RigidityEnabled = true
+                alignPos.Parent = tHRP
+                
+                local alignRot = Instance.new("AlignOrientation")
+                alignRot.Name = "KickRot"
+                alignRot.Attachment0 = att0
+                alignRot.MaxTorque = math.huge
+                alignRot.Responsiveness = 300
+                alignRot.RigidityEnabled = true
+                alignRot.Parent = tHRP
+            end
+            
+            -- 위치 갱신
+            local align = tHRP:FindFirstChild("KickAlign")
+            if align and align.Attachment1 then
+                align.Attachment1.WorldPosition = targetPos
+            end
+            
+            -- 회전 고정
+            local rot = tHRP:FindFirstChild("KickRot")
+            if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
+            
+            -- 물리 제거
+            tHRP.AssemblyLinearVelocity = Vector3.zero
+            tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            local torso = tChar2:FindFirstChild("Torso")
-                       or tChar2:FindFirstChild("UpperTorso")
-                       or tHRP2
-            
-            local lookCF = CFrame.lookAt(myHRP2.Position, tHRP2.Position)
-            
-            -- ★★★ SetOwner 4발 즉시 burst (프레임 맨 앞, PreSimulation이라 물리보다 먼저 적용) ★★★
-            pcall(function()
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-            end)
-            
-            -- ★★★ Detroit 3발 - task.defer로 SetOwner 실행 후 발사 (SetOwner 지연 방지) ★★★
-            task.defer(function()
-                pcall(function()
-                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-                end)
-            end)
-            
+            -- ★★★ SetOwner 4회 ↔ Detroit 3회 교대 (상대 몸통에 호출) ★★★
             kickCounter = kickCounter + 1
+            local phase = ((kickCounter - 1) % 7) + 1  -- 1~7 순환
             
-            -- ★★★ PreSimulation: 물리 스텝 이전 시점 → SetOwner가 다음 프레임 물리에 즉시 반영 ★★★
-            RunService.PreSimulation:Wait()
+            if phase <= 4 then
+                -- SetNetworkOwner (상대 몸통에 4회)
+                pcall(function()
+                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
+                end)
+            else
+                -- Detroit (상대 몸통에 3회)
+                pcall(function()
+                    rs.GrabEvents.CreateGrabLine:FireServer(tHRP, CFrame.new())
+                    rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
+                end)
+            end
+            
+            task.wait(0.015)  -- 66Hz 유지
         end
     end)
 end
 
 local function stopKickLoop()
     kickLoopRunning = false
+    -- 정리
     if selectedKickPlayer and selectedKickPlayer.Character then
-        local tChar = selectedKickPlayer.Character
-        for _, part in pairs(tChar:GetChildren()) do
-            if part:IsA("BasePart") then
-                for _, v in pairs(part:GetChildren()) do
-                    if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                       or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                        v:Destroy()
-                    end
+        local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if tHRP then
+            for _, v in pairs(tHRP:GetChildren()) do
+                if v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                    v:Destroy()
                 end
             end
         end
@@ -289,7 +251,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / SetOwner4:Detroit3 / PreSimulation 우선 발사)",
+    Name = "블롭맨 오너 킥 실행 (y=20 고정 + SetOwner 4 : Detroit 3)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -304,10 +266,10 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [팔레트 레그돌 - 90도 세워서 앞뒤 강타, 판자 보이게]
+-- [팔레트 레그돌 (Invis) - XOCU 완전 이식, Stepped 유지]
 --=============================================
 KickTab:CreateToggle({
-    Name = "Pallet Ragdoll (Visible) - 90도 세워서 앞뒤 강타",
+    Name = "Pallet Ragdoll (Invis) - 위아래 강타",
     Flag = "Ragdoll Target",
     Default = false,
     Callback = function(Value)
@@ -363,6 +325,7 @@ KickTab:CreateToggle({
                         if v:IsA("BasePart") then
                             v.CanCollide = false
                             v.CanQuery = false
+                            v.Transparency = 1 
                         end
                     end
 
@@ -386,16 +349,13 @@ KickTab:CreateToggle({
                             local isRagdolled = ragdolledVal and ragdolledVal.Value or false
 
                             if not isRagdolled then
-                                local torso = tChar:FindFirstChild("Torso") or tChar:FindFirstChild("UpperTorso")
-                                local torsoCF = torso and torso.CFrame or tRoot.CFrame
-                                
-                                soundPart.CFrame = torsoCF * CFrame.Angles(math.rad(90), 0, 0)
-                                
                                 strikePhase = not strikePhase
                                 if strikePhase then
-                                    soundPart.AssemblyLinearVelocity = torsoCF.LookVector * 9e5
+                                    soundPart.CFrame = tRoot.CFrame * CFrame.new(0, 2, 0)
+                                    soundPart.AssemblyLinearVelocity = Vector3.new(0, -9e5, 0)
                                 else
-                                    soundPart.AssemblyLinearVelocity = torsoCF.LookVector * -9e5
+                                    soundPart.CFrame = tRoot.CFrame * CFrame.new(0, -1, 0)
+                                    soundPart.AssemblyLinearVelocity = Vector3.new(0, 9e5, 0)
                                 end
                             else
                                 soundPart.CFrame = CFrame.new(0, 9e9, 0)
@@ -466,9 +426,9 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [나머지 필수 탭들 유지]
+-- [Settings 탭]
 --=============================================
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner4:Detroit3 + PreSimulation 우선 발사 + Ping ~400!", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 4 : Detroit 3 교대 최적화 완료 (상대 몸통 타격)", Duration = 3})
