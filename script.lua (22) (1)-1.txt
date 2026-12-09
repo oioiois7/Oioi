@@ -97,9 +97,10 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- y=20 / SetOwner8:Detroit6 (4:3) / BodyPosition 초강화
--- SetOwner 8발 @ 60fps = 480Hz (더 빠름)
--- Detroit 6발 @ 60fps = 360Hz
+-- y=20 / SetOwner4:Detroit3 / BodyPosition 초강화
+-- ★ PreSimulation 사용 → SetOwner가 물리보다 먼저 적용 (1프레임 빨라짐)
+-- ★ SetOwner 4발 즉시 / Detroit 3발은 defer (SetOwner 지연 방지)
+-- 총 7발/프레임 = 420/sec (~400선 유지)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -132,8 +133,6 @@ KickTab:CreateInput({
 
 --=============================================
 -- ★ BodyPosition/BodyGyro 초강화 함수
--- P: 10,000,000 / D: 50,000
--- MaxForce/MaxTorque = math.huge
 --=============================================
 local function applyBodyPosition(tChar, targetPos)
     if not tChar then return end
@@ -148,16 +147,16 @@ local function applyBodyPosition(tChar, targetPos)
             local bp = Instance.new("BodyPosition")
             bp.Name     = "KickBodyPos"
             bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-            bp.P        = 10000000   -- ★ 5,000,000 → 10,000,000 (2배)
-            bp.D        = 50000      -- ★ 25,000 → 50,000 (2배)
+            bp.P        = 5000000
+            bp.D        = 25000
             bp.Position = targetPos
             bp.Parent   = part
             
             local bg = Instance.new("BodyGyro")
             bg.Name      = "KickBodyGyro"
             bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-            bg.P         = 10000000  -- ★ 5,000,000 → 10,000,000
-            bg.D         = 50000     -- ★ 25,000 → 50,000
+            bg.P         = 5000000
+            bg.D         = 25000
             bg.CFrame    = CFrame.Angles(0, 0, 0)
             bg.Parent    = part
         end
@@ -165,7 +164,7 @@ local function applyBodyPosition(tChar, targetPos)
 end
 
 --=============================================
--- Grab 시퀀스
+-- Grab 시퀀스 (초기 Grab & 재그랩 공용)
 --=============================================
 local function grabAndBringBack(myChar, myHRP, tChar, tHRP)
     if not (myChar and myHRP and tChar and tHRP) then return false end
@@ -245,7 +244,7 @@ local function startKickLoop()
         local cachedParts = {}
         local cachedBP    = {}
         
-        -- ★ 메인 킥 루프
+        -- ★ 메인 킥 루프 (PreSimulation = 물리 이전, SetOwner 1프레임 빨라짐)
         while kickLoopRunning do
             if not selectedKickPlayer then break end
             
@@ -298,7 +297,7 @@ local function startKickLoop()
                 end
             end
             
-            -- ★★★ 초강화 물리 업데이트 (매 프레임 완전 고정) ★★★
+            -- ★★★ 초강화 물리 업데이트 ★★★
             for i = 1, #cachedBP do
                 cachedBP[i].Position = targetPos
                 cachedParts[i].AssemblyLinearVelocity  = Vector3.zero
@@ -310,7 +309,6 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            -- ★ 매 프레임 HRP CFrame 강제 고정
             pcall(function()
                 tHRP2.CFrame = CFrame.new(targetPos)
             end)
@@ -321,32 +319,30 @@ local function startKickLoop()
             
             local lookCF = CFrame.lookAt(myHRP2.Position, tHRP2.Position)
             
-            -- ★★★ SetOwner 8발 초고속 버스트 (480Hz @ 60fps) ★★★
-            -- SetOwner를 가장 먼저 발사 → 소유권 즉각 획득
+            -- ★★★ SetOwner 4발 즉시 burst (프레임 맨 앞, PreSimulation이라 물리보다 먼저 적용) ★★★
             pcall(function()
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-                rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
             end)
             
-            -- ★★★ Detroit 6발 (360Hz @ 60fps) ★★★
-            pcall(function()
-                rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-                rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-                rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+            -- ★★★ Detroit 3발 - task.defer로 SetOwner 실행 후 발사 (SetOwner 지연 방지) ★★★
+            task.defer(function()
+                pcall(function()
+                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
+                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
+                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
+                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+                end)
             end)
             
             kickCounter = kickCounter + 1
             
-            RunService.Heartbeat:Wait()
+            -- ★★★ PreSimulation: 물리 스텝 이전 시점 → SetOwner가 다음 프레임 물리에 즉시 반영 ★★★
+            RunService.PreSimulation:Wait()
         end
     end)
 end
@@ -369,7 +365,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / SetOwner480Hz:Detroit360Hz / BodyPosition 극강화)",
+    Name = "블롭맨 오너 킥 (y=20 / SetOwner4:Detroit3 / PreSimulation 우선 발사)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -551,4 +547,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 480Hz:Detroit 360Hz + BodyPosition P=1000만!", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner4:Detroit3 + PreSimulation 우선 발사 + Ping ~400!", Duration = 3})
