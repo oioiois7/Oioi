@@ -97,10 +97,9 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- y=20 / SetOwner4:Detroit3 / BodyPosition 초강화
--- ★ PreSimulation 사용 → SetOwner가 물리보다 먼저 적용 (1프레임 빨라짐)
--- ★ SetOwner 4발 즉시 / Detroit 3발은 defer (SetOwner 지연 방지)
--- 총 7발/프레임 = 420/sec (~400선 유지)
+-- y=20 / SetOwner4:Detroit3 / ★★ Align RigidityEnabled (초강력 고정)
+-- ★ BodyPosition → AlignPosition + AlignOrientation (RigidityEnabled)
+-- ★ 모든 파츠 CFrame 강제 텔레포트 (이중 방어)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -132,33 +131,73 @@ KickTab:CreateInput({
 })
 
 --=============================================
--- ★ BodyPosition/BodyGyro 초강화 함수
+-- ★★★ 초강력 Align 고정 함수 (BodyPosition 대체) ★★★
+-- AlignPosition + AlignOrientation + RigidityEnabled = 물리 무시 강제
+-- Attachment1은 workspace에 두고 매 프레임 WorldPosition 갱신
 --=============================================
-local function applyBodyPosition(tChar, targetPos)
+local function applyAlign(tChar, targetPos)
     if not tChar then return end
     for _, part in pairs(tChar:GetChildren()) do
         if part:IsA("BasePart") then
+            -- 기존 고정 인스턴스 정리
             for _, v in pairs(part:GetChildren()) do
-                if v.Name == "KickBodyPos" or v.Name == "KickBodyGyro" then
+                if v.Name == "KickAtt0" or v.Name == "KickAlignPos" or v.Name == "KickAlignOr"
+                   or v.Name == "KickBodyPos" or v.Name == "KickBodyGyro" then
                     v:Destroy()
                 end
             end
             
-            local bp = Instance.new("BodyPosition")
-            bp.Name     = "KickBodyPos"
-            bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-            bp.P        = 5000000
-            bp.D        = 25000
-            bp.Position = targetPos
-            bp.Parent   = part
+            -- Attachment0 (파츠에 고정)
+            local att0 = Instance.new("Attachment")
+            att0.Name = "KickAtt0"
+            att0.Parent = part
             
-            local bg = Instance.new("BodyGyro")
-            bg.Name      = "KickBodyGyro"
-            bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-            bg.P         = 5000000
-            bg.D         = 25000
-            bg.CFrame    = CFrame.Angles(0, 0, 0)
-            bg.Parent    = part
+            -- Attachment1 (workspace에 두고 world 좌표 사용)
+            local att1 = Instance.new("Attachment")
+            att1.Name = "KickAtt1_" .. part.Name
+            att1.WorldPosition = targetPos
+            att1.Parent = workspace
+            
+            -- AlignPosition (RigidityEnabled = 물리 무시 강제 위치)
+            local ap = Instance.new("AlignPosition")
+            ap.Name = "KickAlignPos"
+            ap.Attachment0 = att0
+            ap.Attachment1 = att1
+            ap.MaxForce = math.huge
+            ap.RigidityEnabled = true   -- ★★★ 핵심: 물리 무시하고 강제 위치 ★★★
+            ap.Parent = part
+            
+            -- AlignOrientation (회전 강제)
+            local ao = Instance.new("AlignOrientation")
+            ao.Name = "KickAlignOr"
+            ao.Attachment0 = att0
+            ao.MaxTorque = math.huge
+            ao.RigidityEnabled = true   -- ★★★ 핵심 ★★★
+            ao.CFrame = CFrame.Angles(0, 0, 0)
+            ao.Parent = part
+        end
+    end
+end
+
+--=============================================
+-- 정리 함수
+--=============================================
+local function cleanupAlign(tChar)
+    if not tChar then return end
+    for _, part in pairs(tChar:GetChildren()) do
+        if part:IsA("BasePart") then
+            for _, v in pairs(part:GetChildren()) do
+                if v.Name == "KickAtt0" or v.Name == "KickAlignPos" or v.Name == "KickAlignOr"
+                   or v.Name == "KickBodyPos" or v.Name == "KickBodyGyro" then
+                    v:Destroy()
+                end
+            end
+        end
+    end
+    -- workspace의 Attachment1 정리
+    for _, v in pairs(workspace:GetChildren()) do
+        if v:IsA("Attachment") and v.Name:sub(1, 9) == "KickAtt1_" then
+            v:Destroy()
         end
     end
 end
@@ -199,8 +238,9 @@ local function grabAndBringBack(myChar, myHRP, tChar, tHRP)
     if not kickLoopRunning then return false end
     if not (tHRP and tHRP.Parent) then return false end
     
+    -- Align 고정 적용
     local kickPos = originalPos + Vector3.new(0, 20, 0)
-    applyBodyPosition(tChar, kickPos)
+    applyAlign(tChar, kickPos)
     
     task.wait(0.04)
     
@@ -241,10 +281,12 @@ local function startKickLoop()
         
         grabAndBringBack(myChar, myHRP, tChar, tHRP)
         
+        -- ★ 캐시 (파츠 / Attachment1 / AlignPosition)
         local cachedParts = {}
-        local cachedBP    = {}
+        local cachedAtt1  = {}
+        local cachedAP    = {}
         
-        -- ★ 메인 킥 루프 (PreSimulation = 물리 이전, SetOwner 1프레임 빨라짐)
+        -- ★ 메인 킥 루프 (PreSimulation = 물리 이전)
         while kickLoopRunning do
             if not selectedKickPlayer then break end
             
@@ -264,17 +306,10 @@ local function startKickLoop()
             local dist = (tHRP2.Position - myHRP2.Position).Magnitude
             
             if dist > 26 then
-                for _, part in pairs(tChar2:GetChildren()) do
-                    if part:IsA("BasePart") then
-                        for _, v in pairs(part:GetChildren()) do
-                            if v.Name == "KickBodyPos" or v.Name == "KickBodyGyro" then
-                                v:Destroy()
-                            end
-                        end
-                    end
-                end
+                cleanupAlign(tChar2)
                 cachedParts = {}
-                cachedBP = {}
+                cachedAtt1 = {}
+                cachedAP = {}
                 
                 grabAndBringBack(myChar2, myHRP2, tChar2, tHRP2)
                 continue
@@ -282,24 +317,34 @@ local function startKickLoop()
             
             local targetPos = myHRP2.Position + Vector3.new(0, 20, 0)
             
-            if #cachedParts == 0 or not tHRP2:FindFirstChild("KickBodyPos") then
-                applyBodyPosition(tChar2, targetPos)
+            -- ★ 캐시 구축 (Align 없으면 새로 적용)
+            if #cachedParts == 0 or not tHRP2:FindFirstChild("KickAlignPos") then
+                applyAlign(tChar2, targetPos)
                 cachedParts = {}
-                cachedBP = {}
+                cachedAtt1 = {}
+                cachedAP = {}
+                
                 for _, part in pairs(tChar2:GetChildren()) do
                     if part:IsA("BasePart") then
-                        local bp = part:FindFirstChild("KickBodyPos")
-                        if bp then
+                        local ap = part:FindFirstChild("KickAlignPos")
+                        if ap and ap.Attachment1 then
                             table.insert(cachedParts, part)
-                            table.insert(cachedBP, bp)
+                            table.insert(cachedAtt1, ap.Attachment1)
+                            table.insert(cachedAP, ap)
                         end
                     end
                 end
             end
             
-            -- ★★★ 초강화 물리 업데이트 ★★★
-            for i = 1, #cachedBP do
-                cachedBP[i].Position = targetPos
+            -- ★★★ 매 프레임 초강력 고정 (3중 방어) ★★★
+            for i = 1, #cachedParts do
+                -- ① AlignPosition Attachment1 WorldPosition 갱신
+                cachedAtt1[i].WorldPosition = targetPos
+                
+                -- ② 모든 파츠 CFrame 강제 텔레포트 (이중 방어)
+                cachedParts[i].CFrame = CFrame.new(targetPos)
+                
+                -- ③ 모든 속도 리셋 (4중)
                 cachedParts[i].AssemblyLinearVelocity  = Vector3.zero
                 cachedParts[i].AssemblyAngularVelocity = Vector3.zero
                 cachedParts[i].Velocity                = Vector3.zero
@@ -309,17 +354,13 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            pcall(function()
-                tHRP2.CFrame = CFrame.new(targetPos)
-            end)
-            
             local torso = tChar2:FindFirstChild("Torso")
                        or tChar2:FindFirstChild("UpperTorso")
                        or tHRP2
             
             local lookCF = CFrame.lookAt(myHRP2.Position, tHRP2.Position)
             
-            -- ★★★ SetOwner 4발 즉시 burst (프레임 맨 앞, PreSimulation이라 물리보다 먼저 적용) ★★★
+            -- ★ SetOwner 4발 즉시 burst
             pcall(function()
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
@@ -327,7 +368,7 @@ local function startKickLoop()
                 rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
             end)
             
-            -- ★★★ Detroit 3발 - task.defer로 SetOwner 실행 후 발사 (SetOwner 지연 방지) ★★★
+            -- ★ Detroit 3발 (defer로 SetOwner 뒤에 처리)
             task.defer(function()
                 pcall(function()
                     rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
@@ -341,7 +382,6 @@ local function startKickLoop()
             
             kickCounter = kickCounter + 1
             
-            -- ★★★ PreSimulation: 물리 스텝 이전 시점 → SetOwner가 다음 프레임 물리에 즉시 반영 ★★★
             RunService.PreSimulation:Wait()
         end
     end)
@@ -350,22 +390,18 @@ end
 local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
-        local tChar = selectedKickPlayer.Character
-        for _, part in pairs(tChar:GetChildren()) do
-            if part:IsA("BasePart") then
-                for _, v in pairs(part:GetChildren()) do
-                    if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                       or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                        v:Destroy()
-                    end
-                end
-            end
+        cleanupAlign(selectedKickPlayer.Character)
+    end
+    -- 남은 workspace Attachment1 정리
+    for _, v in pairs(workspace:GetChildren()) do
+        if v:IsA("Attachment") and v.Name:sub(1, 9) == "KickAtt1_" then
+            v:Destroy()
         end
     end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / SetOwner4:Detroit3 / PreSimulation 우선 발사)",
+    Name = "블롭맨 오너 킥 (y=20 / SetOwner4:Detroit3 / ★★★ RigidityEnabled 초강력 고정)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -547,4 +583,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner4:Detroit3 + PreSimulation 우선 발사 + Ping ~400!", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "RigidityEnabled 초강력 고정 + 3중 방어 완료!", Duration = 3})
