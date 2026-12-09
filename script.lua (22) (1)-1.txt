@@ -97,7 +97,7 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- y=20 / 250Hz / SetOwner2:Detroit1 / 몸전체 고정
+-- y=20 / 300Hz / SetOwner3:Detroit2 / 몸전체 고정
 -- ★ 타겟이 26스터드 이상 멀어지면 자동 재그랩
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
@@ -130,46 +130,47 @@ KickTab:CreateInput({
 })
 
 --=============================================
--- ★ Grab 시퀀스 (초기 Grab & 재그랩 공용 함수)
--- ★ 수정: PivotTo 이전에 원래 위치를 반드시 저장!
+-- ★ Grab 시퀀스 (초기 Grab & 재그랩 공용, 최적화)
+-- ★ 6프레임 x 6발 = 36회 SetOwner burst (약 100ms)
 --=============================================
 local function grabAndBringBack(myChar, myHRP, tChar, tHRP)
-    -- ★ Safety check
     if not (myChar and myHRP and tChar and tHRP) then return end
     if not (myHRP.Parent and tHRP.Parent) then return end
     
-    -- ★★★ CRITICAL FIX: PivotTo 하기 전에 원래 위치 저장 ★★★
     local originalCF  = myHRP.CFrame
     local originalPos = originalCF.Position
+    local torso = tChar:FindFirstChild("Torso") or tChar:FindFirstChild("UpperTorso")
     
-    -- 1. 상대 등 뒤로 이동 (로컬 Z+5 = 등 뒤)
-    pcall(function()
-        if myHRP.Parent and tHRP.Parent then
-            myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 0, 5))
-        end
-    end)
-    task.wait(0.05)
+    -- 1. 상대 등 뒤로 즉시 이동 (wait 없이 바로 grab 버스트)
+    pcall(function() myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 0, 5)) end)
     
-    -- 2. SetOwner로 y=20 위에서 소유권 획득 (HRP + Torso)
-    for i = 1, 20 do
+    -- 2. ★ 최적화: 6프레임 x 6발 burst
+    for frame = 1, 6 do
         if not kickLoopRunning then break end
         if not (tHRP and tHRP.Parent) then break end
         
-        local torso = tChar and (tChar:FindFirstChild("Torso") or tChar:FindFirstChild("UpperTorso"))
-        pcall(function()
-            if tHRP and tHRP.Parent then
-                local tPos = tHRP.Position
-                rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.new(tPos + Vector3.new(0, 20, 0)))
-                if torso and torso.Parent then
-                    rs.GrabEvents.SetNetworkOwner:FireServer(torso, CFrame.new(tPos + Vector3.new(0, 20, 0)))
-                end
+        local grabCF = CFrame.new(tHRP.Position + Vector3.new(0, 20, 0))
+        
+        -- Torso에 5발 burst
+        if torso and torso.Parent then
+            for _ = 1, 5 do
+                pcall(function()
+                    rs.GrabEvents.SetNetworkOwner:FireServer(torso, grabCF)
+                end)
             end
-        end)
-        task.wait(1/250)
+        end
+        -- HRP에도 1발
+        if tHRP.Parent then
+            pcall(function()
+                rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, grabCF)
+            end)
+        end
+        
+        RunService.Heartbeat:Wait()
     end
     
-    -- 3. 상대를 ★ 내 원래 위치 y=20 ★ 으로 데려오기
-    if kickLoopRunning and tHRP and tHRP.Parent then
+    -- 3. 상대를 내 원래 위치 y=20으로 즉시 텔레포트 (wait 없이)
+    if kickLoopRunning and tHRP.Parent then
         pcall(function()
             tHRP.CFrame = CFrame.new(originalPos + Vector3.new(0, 20, 0))
             tHRP.AssemblyLinearVelocity  = Vector3.zero
@@ -177,13 +178,10 @@ local function grabAndBringBack(myChar, myHRP, tChar, tHRP)
         end)
     end
     
-    -- 4. ★ 내 원래 위치로 복귀 (저장된 originalCF 사용) ★
-    pcall(function()
-        if myHRP and myHRP.Parent then
-            myChar:PivotTo(originalCF)
-        end
-    end)
-    task.wait(0.05)
+    -- 4. 내 원래 위치로 즉시 복귀 (wait 없이)
+    if myHRP and myHRP.Parent then
+        pcall(function() myChar:PivotTo(originalCF) end)
+    end
 end
 
 local function startKickLoop()
@@ -196,7 +194,6 @@ local function startKickLoop()
         
         Rayfield:Notify({Title = "킥 준비", Content = "상대 뒤로 이동 중...", Duration = 1})
         
-        -- ★ 초기 Grab + 데려오기 (공용 함수 사용)
         local myChar = plr.Character
         local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
         local tChar  = selectedKickPlayer.Character
@@ -209,9 +206,8 @@ local function startKickLoop()
         end
         
         grabAndBringBack(myChar, myHRP, tChar, tHRP)
-        task.wait(0.05)
         
-        -- ★ 메인 킥 루프 (y=20 고정, 250Hz)
+        -- ★ 메인 킥 루프 (y=20 고정, 300Hz = 프레임당 5발)
         while kickLoopRunning do
             if not selectedKickPlayer then break end
             
@@ -230,9 +226,8 @@ local function startKickLoop()
             
             local dist = (tHRP2.Position - myHRP2.Position).Magnitude
             
-            -- ★ 26 스터드 이상 벌어지면 → 다시 가서 Grab 후 데려오기
+            -- 26 스터드 이상 벌어지면 → 재그랩
             if dist > 26 then
-                -- 기존 BodyPosition/BodyGyro 정리 (재설정 필요)
                 for _, part in pairs(tChar2:GetChildren()) do
                     if part:IsA("BasePart") then
                         for _, v in pairs(part:GetChildren()) do
@@ -244,13 +239,12 @@ local function startKickLoop()
                 end
                 
                 grabAndBringBack(myChar2, myHRP2, tChar2, tHRP2)
-                continue  -- 즉시 다음 루프 (BodyPosition 재설정)
+                continue
             end
             
             -- ★ 고정 위치: y = 20
             local targetPos = myHRP2.Position + Vector3.new(0, 20, 0)
             
-            -- 상대 몸 전체 BasePart 수집
             local bodyParts = {}
             for _, v in pairs(tChar2:GetChildren()) do
                 if v:IsA("BasePart") then
@@ -258,7 +252,7 @@ local function startKickLoop()
                 end
             end
             
-            -- ★ BodyPosition + BodyGyro 셋업 (math.huge, 안정성 강화)
+            -- BodyPosition + BodyGyro 셋업 (최초 1회)
             local needSetup = (#bodyParts > 0) and (not bodyParts[1]:FindFirstChild("KickBodyPos"))
             if needSetup then
                 for _, part in ipairs(bodyParts) do
@@ -269,16 +263,14 @@ local function startKickLoop()
                         end
                     end
                     
-                    -- BodyPosition (위치 고정, math.huge)
                     local bp = Instance.new("BodyPosition")
                     bp.Name     = "KickBodyPos"
                     bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-                    bp.P        = 500000    -- ★ 매우 강한 강성
-                    bp.D        = 2500      -- ★ 진동 억제
+                    bp.P        = 500000
+                    bp.D        = 2500
                     bp.Position = targetPos
                     bp.Parent   = part
                     
-                    -- BodyGyro (회전 고정, math.huge)
                     local bg = Instance.new("BodyGyro")
                     bg.Name      = "KickBodyGyro"
                     bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
@@ -289,7 +281,7 @@ local function startKickLoop()
                 end
             end
             
-            -- 매 틱 위치 갱신 + 속도 제거
+            -- ★ 물리 업데이트 (프레임당 1회)
             for _, part in ipairs(bodyParts) do
                 local bp = part:FindFirstChild("KickBodyPos")
                 if bp then bp.Position = targetPos end
@@ -300,26 +292,33 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            -- SetOwner 2번 : Detroit 1번 (2:1) / 상대 톨소에 호출
+            -- ★ 300Hz = 프레임당 5발 / SetOwner3:Detroit2
             local torso = tChar2:FindFirstChild("Torso")
                        or tChar2:FindFirstChild("UpperTorso")
                        or tHRP2
             
-            kickCounter = kickCounter + 1
-            local mod = kickCounter % 3
+            local lookCF = CFrame.lookAt(myHRP2.Position, tHRP2.Position)
             
-            if mod == 1 or mod == 2 then
-                pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(torso, CFrame.lookAt(myHRP2.Position, tHRP2.Position))
-                end)
-            else
-                pcall(function()
-                    rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
-                    rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-                end)
+            for _ = 1, 5 do
+                kickCounter = kickCounter + 1
+                local mod = kickCounter % 5
+                
+                if mod == 1 or mod == 2 or mod == 3 then
+                    -- ★ SetOwner x3
+                    pcall(function()
+                        rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
+                    end)
+                else
+                    -- ★ Detroit x2 (pre-Destroy → Create → post-Destroy)
+                    pcall(function()
+                        rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+                        rs.GrabEvents.CreateGrabLine:FireServer(torso, CFrame.new())
+                        rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+                    end)
+                end
             end
             
-            task.wait(1/250)  -- ★ 250Hz
+            RunService.Heartbeat:Wait()  -- ★ 60fps면 5발 x 60 = 300Hz
         end
     end)
 end
@@ -342,7 +341,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / 250Hz / 26스터드 자동 재그랩)",
+    Name = "블롭맨 오너 킥 (y=20 / 300Hz / SetOwner3:Detroit2 / 서버 소유권)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -412,12 +411,11 @@ KickTab:CreateToggle({
 
                 local partOwner = soundPart:WaitForChild("PartOwner", 1)
                 if partOwner and partOwner.Value == lpName then
-                    -- ★ 판자 보이게 (Transparency = 1 제거) + 충돌/쿼리만 끔
                     for _, v in pairs(child:GetChildren()) do
                         if v:IsA("BasePart") then
                             v.CanCollide = false
                             v.CanQuery = false
-                            -- ★ v.Transparency = 1  ← 제거 (판자 보이게)
+                            -- ★ 판자 보이게 (Transparency 제거)
                         end
                     end
 
@@ -441,19 +439,16 @@ KickTab:CreateToggle({
                             local isRagdolled = ragdolledVal and ragdolledVal.Value or false
 
                             if not isRagdolled then
-                                -- ★ 톨소 중앙 위치 + 90도 세움
                                 local torso = tChar:FindFirstChild("Torso") or tChar:FindFirstChild("UpperTorso")
                                 local torsoCF = torso and torso.CFrame or tRoot.CFrame
                                 
-                                -- 판자 90도 세워서 톨소 중앙에 위치
                                 soundPart.CFrame = torsoCF * CFrame.Angles(math.rad(90), 0, 0)
                                 
-                                -- 앞뒤로 왕복 (톨소 LookVector 방향으로 강타)
                                 strikePhase = not strikePhase
                                 if strikePhase then
-                                    soundPart.AssemblyLinearVelocity = torsoCF.LookVector * 9e5   -- 앞으로
+                                    soundPart.AssemblyLinearVelocity = torsoCF.LookVector * 9e5
                                 else
-                                    soundPart.AssemblyLinearVelocity = torsoCF.LookVector * -9e5  -- 뒤로
+                                    soundPart.AssemblyLinearVelocity = torsoCF.LookVector * -9e5
                                 end
                             else
                                 soundPart.CFrame = CFrame.new(0, 9e9, 0)
@@ -529,4 +524,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "250Hz + 26스터드 재그랩 + 판자 90도 강타!(버그 수정)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "300Hz + SetOwner3:Detroit2 + Grab 최적화 완료!", Duration = 3})
