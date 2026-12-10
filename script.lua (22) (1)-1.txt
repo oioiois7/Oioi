@@ -21,16 +21,16 @@ local rs = ReplicatedStorage
 --=============================================
 local KICK_RANGE = 27        -- ★ 범위 27 밖이면 상대한테 텔포
 
--- ★★ 프레임당 발사 수 (dt 누산/throttle 없음 → 최대 속도)
--- 60fps 기준: 25 × 60 = 1500발/초, SetOwner = 1500 × 6/11 ≈ 818Hz
--- 30fps 기준: 25 × 30 = 750발/초,  SetOwner ≈ 409Hz
-local FIRE_PER_FRAME = 25
+-- ★★ 프레임당 발사 수 (핑 안정화: 25 → 12)
+-- 60fps 기준: 12 × 60 = 720발/초, SetOwner = 720 × 6/11 ≈ 393Hz
+-- 30fps 기준: 12 × 30 = 360발/초, SetOwner ≈ 196Hz
+local FIRE_PER_FRAME = 12
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Max Speed)",
+    Name = "🔥 FSOF Extreme Kick Hub (Balanced)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -39,10 +39,10 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (최대 속도 / 6:5)
+-- [GRAB 탭] - F키 킥 그랩 (균형 속도 / 6:5)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (최대 속도 / 6:5 / dt throttle 없음) ===")
+GrabTab:CreateSection("=== 킥 그랩 (균형 속도 / 6:5 / 핑 안정화) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -74,7 +74,7 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            -- ★ 매 프레임 고정 버스트 (throttle 없음 = 최대 속도)
+            -- ★ 매 프레임 고정 버스트
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
                 local phase = ((fCounter - 1) % 11) + 1  -- 1~11 순환 (6 : 5)
@@ -95,7 +95,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (최대 속도 / 6:5)",
+    Name = "F키 조준 킥 그랩 (균형 속도 / 6:5)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -117,7 +117,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 최대 속도)
+-- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 균형 속도)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -222,7 +222,7 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 매 프레임 고정 버스트 (throttle 없음 = 최대 속도)
+            -- ★ 매 프레임 고정 버스트
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 11) + 1
@@ -259,7 +259,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 최대 속도)",
+    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 균형 속도)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -437,4 +437,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "최대 속도 SetOwner + Destroy (throttle 제거) 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "핑 안정화: FIRE_PER_FRAME = 12 (SetOwner ≈ 393Hz @60fps)", Duration = 3})
