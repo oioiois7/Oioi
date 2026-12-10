@@ -19,18 +19,14 @@ local rs = ReplicatedStorage
 --=============================================
 -- [글로벌 설정]
 --=============================================
-local KICK_RANGE = 27        -- ★ 범위 27 밖이면 상대한테 텔포
-
--- ★★ 프레임당 발사 수 (살짝 하향: 15 → 14)
--- 60fps 기준: 14 × 60 = 840발/초, SetOwner ≈ 420Hz, DestroyLine ≈ 420Hz (5:5)
--- 30fps 기준: 14 × 30 = 420발/초, SetOwner ≈ 210Hz
+local KICK_RANGE = 27
 local FIRE_PER_FRAME = 14
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Balanced+ 5:5)",
+    Name = "🔥 FSOF Extreme Kick Hub (Balanced+ 5:5 Torso)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -39,16 +35,23 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (5:5)
+-- [GRAB 탭] - F키 킥 그랩 (Torso 기준 5:5)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (5:5 / 핑 안정화) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 5:5 / 핑 안정화) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
 local fAttackConnection = nil
 local fAttackTarget = nil
 local fCounter = 0
+
+local function getTorso(character)
+    if not character then return nil end
+    return character:FindFirstChild("Torso")
+        or character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("HumanoidRootPart")
+end
 
 local function startFKeyAttack(targetPlayer)
     getgenv().FKeyAttackActive = true
@@ -64,8 +67,9 @@ local function startFKeyAttack(targetPlayer)
         local tgtChar = fAttackTarget.Character
         local tgtRoot = tgtChar and tgtChar:FindFirstChild("HumanoidRootPart")
         local tgtHum  = tgtChar and tgtChar:FindFirstChild("Humanoid")
+        local tTorso  = getTorso(tgtChar)   -- ★ Torso 기준
         
-        if not myRoot or not tgtRoot then return end
+        if not myRoot or not tgtRoot or not tTorso then return end
         
         tgtRoot.AssemblyLinearVelocity = Vector3.zero
         if tgtHum then tgtHum.PlatformStand = true end
@@ -73,20 +77,21 @@ local function startFKeyAttack(targetPlayer)
         local camCF = camera.CFrame
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
-        if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            -- ★ 매 프레임 고정 버스트 (5:5 비율)
+        if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % 10) + 1  -- 1~10 순환 (5 : 5)
+                local phase = ((fCounter - 1) % 10) + 1
                 
                 if phase <= 5 then
+                    -- ★ Torso에 SetOwner 호출
                     pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, CFrame.lookAt(myRoot.Position, tgtRoot.Position))
+                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, CFrame.lookAt(myRoot.Position, tTorso.Position))
                     end)
                 else
+                    -- ★ Torso에 DestroyLine 호출
                     pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tgtRoot, CFrame.new())
-                        rs.GrabEvents.DestroyGrabLine:FireServer(tgtRoot)
+                        rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
+                        rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
                 end
             end
@@ -95,7 +100,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (5:5)",
+    Name = "F키 조준 킥 그랩 (Torso 5:5)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -117,7 +122,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 5:5)
+-- [KICK 탭] - 블롭맨 오너 킥 (Torso 기준 5:5)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -161,21 +166,21 @@ local function startKickLoop()
             local tChar  = selectedKickPlayer.Character
             local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
             local tHum   = tChar and tChar:FindFirstChild("Humanoid")
+            local tTorso = getTorso(tChar)   -- ★ Torso 기준
             
-            if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
+            if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0 and tTorso) then
                 task.wait(0.01)
                 continue
             end
             
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             
-            -- ★ 범위 27 밖이면 상대한테 텔포
             if dist > KICK_RANGE then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
             else
-                -- ★ 범위 27 이내: y=20 고정 물리 잠금
+                -- ★ HRP에 물리 잠금 (캐릭터 전체 고정)
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
                 if not tHRP:FindFirstChild("KickAlign") then
@@ -222,24 +227,26 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 매 프레임 고정 버스트 (5:5 비율)
+            -- ★ 매 프레임 고정 버스트 (Torso 기준 5:5)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % 10) + 1  -- 1~10 순환 (5 : 5)
+                local phase = ((kickCounter - 1) % 10) + 1
                 
                 if phase <= 5 then
+                    -- ★ Torso에 SetOwner
                     pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
+                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, CFrame.lookAt(myHRP.Position, tTorso.Position))
                     end)
                 else
+                    -- ★ Torso에 DestroyLine
                     pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tHRP, CFrame.new())
-                        rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
+                        rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
+                        rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
                 end
             end
             
-            task.wait()  -- 1프레임 대기
+            task.wait()
         end
     end)
 end
@@ -259,7 +266,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 5:5)",
+    Name = "블롭맨 오너 킥 (Torso 5:5 / 27 텔포)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -346,7 +353,6 @@ KickTab:CreateToggle({
                 DestroyLine:FireServer(soundPart)
             end)
 
-            -- 50% 투명화 (중첩 파트 전부 + LocalTransparencyModifier 리셋)
             local function applyVisibility()
                 for _, v in ipairs(pallet:GetDescendants()) do
                     if v:IsA("BasePart") then
@@ -372,7 +378,6 @@ KickTab:CreateToggle({
                     return
                 end
 
-                -- 매 프레임 강제 재적용
                 for _, v in ipairs(pallet:GetDescendants()) do
                     if v:IsA("BasePart") then
                         v.LocalTransparencyModifier = 0
@@ -420,4 +425,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "FIRE_PER_FRAME = 14 / 5:5 (SetOwner ≈ 420Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso 5:5 / FIRE_PER_FRAME = 14 (SetOwner ≈ 420Hz @60fps)", Duration = 3})
