@@ -19,87 +19,18 @@ local rs = ReplicatedStorage
 --=============================================
 -- [글로벌 설정]
 --=============================================
-local KICK_RANGE = 27         -- ★ 범위 27 밖이면 상대한테 텔포
-local SETOWNER_HZ = 350       -- ★ SetOwner 목표 Hz
--- 6:5 비율 유지 → 초당 총 발사 수 = 350 * 11/6 ≈ 641.67
-local TOTAL_FIRE_RATE = SETOWNER_HZ * 11 / 6
+local KICK_RANGE = 27        -- ★ 범위 27 밖이면 상대한테 텔포
 
--- ★ 상대를 뒤집는 회전 (180° X축 회전 = 거꾸로)
-local FLIP_ROT = CFrame.Angles(math.pi, 0, 0)
-
--- 팔다리 고정 대상 (R6 / R15 자동 대응)
-local LIMB_NAMES = {
-    "Head", "Torso", "UpperTorso", "LowerTorso",
-    "Left Arm", "Right Arm", "Left Leg", "Right Leg",
-    "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm",
-    "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg",
-    "LeftHand", "RightHand", "LeftFoot", "RightFoot"
-}
-
---=============================================
--- [팔다리 회전 고정 헬퍼 - BodyGyro만 사용, 뒤집힌 자세]
---=============================================
-local function applyLimbPin(targetChar)
-    local hrp = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    
-    -- HRP 기준 180° 뒤집은 좌표계
-    local flippedHRP = hrp.CFrame * FLIP_ROT
-    
-    for _, name in ipairs(LIMB_NAMES) do
-        local limb = targetChar:FindFirstChild(name)
-        if limb and limb:IsA("BasePart") and limb ~= hrp then
-            local bg = limb:FindFirstChild("LimbPinRot")
-            if not bg then
-                -- 최초 1회: HRP 기준 로컬 회전 오프셋만 저장
-                local localCF = hrp.CFrame:ToObjectSpace(limb.CFrame)
-                local rx, ry, rz = localCF:ToEulerAnglesXYZ()
-                
-                bg = Instance.new("BodyGyro")
-                bg.Name = "LimbPinRot"
-                bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-                bg.P = 50000
-                bg.D = 1500
-                bg.CFrame = limb.CFrame
-                bg.Parent = limb
-                
-                bg:SetAttribute("RX", rx)
-                bg:SetAttribute("RY", ry)
-                bg:SetAttribute("RZ", rz)
-                
-                -- 기존 BodyPosition이 있으면 제거
-                local bp = limb:FindFirstChild("LimbPin")
-                if bp then bp:Destroy() end
-            end
-            
-            local rx = bg:GetAttribute("RX") or 0
-            local ry = bg:GetAttribute("RY") or 0
-            local rz = bg:GetAttribute("RZ") or 0
-            
-            -- ★ 뒤집힌 HRP 기준 회전만 적용 (BodyPosition 없음 → 위치 자유)
-            bg.CFrame = flippedHRP * CFrame.Angles(rx, ry, rz)
-        end
-    end
-end
-
-local function removeLimbPin(targetChar)
-    if not targetChar then return end
-    for _, name in ipairs(LIMB_NAMES) do
-        local limb = targetChar:FindFirstChild(name)
-        if limb then
-            local bp = limb:FindFirstChild("LimbPin")
-            if bp then bp:Destroy() end
-            local bg = limb:FindFirstChild("LimbPinRot")
-            if bg then bg:Destroy() end
-        end
-    end
-end
+-- ★★ 프레임당 발사 수 (dt 누산/throttle 없음 → 최대 속도)
+-- 60fps 기준: 25 × 60 = 1500발/초, SetOwner = 1500 × 6/11 ≈ 818Hz
+-- 30fps 기준: 25 × 30 = 750발/초,  SetOwner ≈ 409Hz
+local FIRE_PER_FRAME = 25
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (350Hz + Flip Gyro)",
+    Name = "🔥 FSOF Extreme Kick Hub (Max Speed)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -108,23 +39,21 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (SetOwner 350Hz / 6:5 / 뒤집힌 회전 고정)
+-- [GRAB 탭] - F키 킥 그랩 (최대 속도 / 6:5)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (SetOwner 350Hz / 6:5 / 뒤집힌 회전 고정) ===")
+GrabTab:CreateSection("=== 킥 그랩 (최대 속도 / 6:5 / dt throttle 없음) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
 local fAttackConnection = nil
 local fAttackTarget = nil
 local fCounter = 0
-local fAccumulator = 0
 
 local function startFKeyAttack(targetPlayer)
     getgenv().FKeyAttackActive = true
     fAttackTarget = targetPlayer
     fCounter = 0
-    fAccumulator = 0
     
     if fAttackConnection then fAttackConnection:Disconnect() end
     
@@ -145,15 +74,8 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            -- ★ 뒤집힌 팔다리 BodyGyro 회전 고정
-            applyLimbPin(tgtChar)
-            
-            -- ★ dt 기반 350Hz 정확 유지
-            fAccumulator = fAccumulator + TOTAL_FIRE_RATE * dt
-            local burst = math.min(math.floor(fAccumulator), 50)
-            fAccumulator = fAccumulator - burst
-            
-            for _ = 1, burst do
+            -- ★ 매 프레임 고정 버스트 (throttle 없음 = 최대 속도)
+            for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
                 local phase = ((fCounter - 1) % 11) + 1  -- 1~11 순환 (6 : 5)
                 
@@ -173,15 +95,12 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (350Hz / 6:5 / 뒤집힌 회전 고정)",
+    Name = "F키 조준 킥 그랩 (최대 속도 / 6:5)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
         if getgenv().FKeyAttackActive then 
             getgenv().FKeyAttackActive = false
-            if fAttackTarget and fAttackTarget.Character then
-                removeLimbPin(fAttackTarget.Character)
-            end
             fAttackTarget = nil
             if fAttackConnection then fAttackConnection:Disconnect() end
             return 
@@ -198,13 +117,12 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 350Hz + 뒤집힌 회전 고정)
+-- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 최대 속도)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
 local kickLoopRunning = false
 local kickCounter = 0
-local kickAccumulator = 0
 
 KickTab:CreateInput({
     Name = "Add Target (타겟 닉네임 입력)",
@@ -225,10 +143,6 @@ KickTab:CreateInput({
             return 
         end
         
-        if selectedKickPlayer and selectedKickPlayer.Character then
-            removeLimbPin(selectedKickPlayer.Character)
-        end
-        
         selectedKickPlayer = found
         Rayfield:Notify({Title = "타겟 설정됨", Content = found.Name .. "님이 타겟으로 설정되었습니다.", Duration = 2})
     end
@@ -237,11 +151,9 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
     kickCounter = 0
-    kickAccumulator = 0
     
     task.spawn(function()
         while kickLoopRunning do
-            local dt = RunService.Heartbeat:Wait()
             if not selectedKickPlayer then break end
             
             local myChar = plr.Character
@@ -310,15 +222,8 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 뒤집힌 팔다리 회전 고정
-            applyLimbPin(tChar)
-            
-            -- ★ dt 기반 350Hz 정확 유지
-            kickAccumulator = kickAccumulator + TOTAL_FIRE_RATE * dt
-            local burst = math.min(math.floor(kickAccumulator), 50)
-            kickAccumulator = kickAccumulator - burst
-            
-            for _ = 1, burst do
+            -- ★ 매 프레임 고정 버스트 (throttle 없음 = 최대 속도)
+            for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 11) + 1
                 
@@ -333,6 +238,8 @@ local function startKickLoop()
                     end)
                 end
             end
+            
+            task.wait()  -- 1프레임 대기
         end
     end)
 end
@@ -348,12 +255,11 @@ local function stopKickLoop()
                 end
             end
         end
-        removeLimbPin(selectedKickPlayer.Character)
     end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 350Hz / 뒤집힌 회전 고정)",
+    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 최대 속도)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -531,4 +437,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "350Hz SetOwner + 뒤집힌 팔다리 회전 고정 (BodyPosition 제거)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "최대 속도 SetOwner + Destroy (throttle 제거) 완료", Duration = 3})
