@@ -97,12 +97,18 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- SetOwner ×7 @500Hz → Destroy ×6 @250Hz, 상대 Torso 대상
+-- SetOwner ×7 @500Hz → Destroy ×6 @600Hz, 상대 Torso 대상
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
 local kickLoopRunning = false
 local fastFireConn = nil
+
+-- ★ Remote 캐싱 (매 호출 인덱싱 제거 → 루프 경량화)
+local GrabEvents = rs:WaitForChild("GrabEvents")
+local SetNetworkOwnerRemote = GrabEvents:WaitForChild("SetNetworkOwner")
+local CreateGrabLineRemote  = GrabEvents:WaitForChild("CreateGrabLine")
+local DestroyGrabLineRemote = GrabEvents:WaitForChild("DestroyGrabLine")
 
 KickTab:CreateInput({
     Name = "Add Target (타겟 닉네임 입력)",
@@ -129,11 +135,11 @@ KickTab:CreateInput({
 })
 
 -- ★ 고속 발사 스레드
---   SetOwner ×7 @500Hz  /  Destroy ×6 @250Hz
---   상대 몸통(UpperTorso/Torso) 대상
+--   SetOwner ×7 @500Hz  /  Destroy ×6 @600Hz
+--   상대 몸통(UpperTorso/Torso) 대상, 마이크로 최적화 적용
 local function startFastFiring()
-    local SETOWNER_RATE = 500   -- 500Hz (60fps에서도 실효 ~480Hz → 최소 400Hz 보장)
-    local DESTROY_RATE   = 250
+    local SETOWNER_RATE = 500   -- SetOwner 500Hz
+    local DESTROY_RATE   = 600   -- Destroy 600Hz (기존 250 → 2.4배 상향)
     local SETOWNER_COUNT = 7
     local DESTROY_COUNT  = 6
 
@@ -141,7 +147,7 @@ local function startFastFiring()
     local setOwnerDone = 0
     local destroyDone  = 0
     local accum = 0
-    local MAX_ITER_PER_FRAME = 64   -- ★ 무한루프/폭주 방지
+    local MAX_ITER_PER_FRAME = 128
 
     return RunService.Heartbeat:Connect(function(dt)
         if not kickLoopRunning or not selectedKickPlayer then return end
@@ -157,6 +163,9 @@ local function startFastFiring()
 
         if not tTorso or not tHum or tHum.Health <= 0 or not myHRP then return end
 
+        -- ★ 프레임당 1회 CFrame 사전계산 (호출마다 계산 X)
+        local lookCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
+
         if patternState == 1 then
             accum = accum + dt * SETOWNER_RATE
             local iter = 0
@@ -164,10 +173,7 @@ local function startFastFiring()
                 accum = accum - 1
                 setOwnerDone = setOwnerDone + 1
                 iter = iter + 1
-                pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(
-                        tTorso, CFrame.lookAt(myHRP.Position, tTorso.Position))
-                end)
+                pcall(SetNetworkOwnerRemote.FireServer, SetNetworkOwnerRemote, tTorso, lookCF)
             end
             if setOwnerDone >= SETOWNER_COUNT then
                 patternState = 2
@@ -182,8 +188,8 @@ local function startFastFiring()
                 destroyDone = destroyDone + 1
                 iter = iter + 1
                 pcall(function()
-                    rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
-                    rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
+                    CreateGrabLineRemote:FireServer(tTorso, CFrame.new())
+                    DestroyGrabLineRemote:FireServer(tTorso)
                 end)
             end
             if destroyDone >= DESTROY_COUNT then
@@ -223,7 +229,7 @@ local function startKickLoop()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
                 pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
+                    SetNetworkOwnerRemote:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
                 end)
                 task.wait(0.015)
                 continue
@@ -300,7 +306,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner×7@500Hz : Destroy×6@250Hz / Torso)",
+    Name = "블롭맨 오너 킥 (SetOwner×7@500Hz : Destroy×6@600Hz / Torso)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -480,4 +486,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 500Hz / Destroy 250Hz / 7:6 패턴 적용 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 500Hz / Destroy 600Hz / 7:6 패턴 적용 완료", Duration = 3})
