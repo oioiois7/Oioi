@@ -19,11 +19,7 @@ local rs = ReplicatedStorage
 --=============================================
 -- [글로벌 설정]
 --=============================================
-local KICK_RANGE = 27        -- ★ 범위 27 밖이면 상대한테 텔포
-
--- ★★ 프레임당 발사 수 (핑 안정화: 12 → 15)
--- 60fps 기준: 15 × 60 = 900발/초, SetOwner ≈ 490Hz
--- 30fps 기준: 15 × 30 = 450발/초, SetOwner ≈ 245Hz
+local KICK_RANGE = 27
 local FIRE_PER_FRAME = 15
 
 --=============================================
@@ -74,10 +70,9 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            -- ★ 매 프레임 고정 버스트
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % 11) + 1  -- 1~11 순환 (6 : 5)
+                local phase = ((fCounter - 1) % 11) + 1
                 
                 if phase <= 6 then
                     pcall(function()
@@ -117,7 +112,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 균형 속도)
+-- [KICK 탭] - 블롭맨 오너 킥
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -169,13 +164,11 @@ local function startKickLoop()
             
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             
-            -- ★ 범위 27 밖이면 상대한테 텔포
             if dist > KICK_RANGE then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
             else
-                -- ★ 범위 27 이내: y=20 고정 물리 잠금
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
                 if not tHRP:FindFirstChild("KickAlign") then
@@ -222,7 +215,6 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 매 프레임 고정 버스트
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 11) + 1
@@ -239,7 +231,7 @@ local function startKickLoop()
                 end
             end
             
-            task.wait()  -- 1프레임 대기
+            task.wait()
         end
     end)
 end
@@ -274,7 +266,7 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [팔레트 레그돌 (Invis) - 위아래 강타]
+-- [팔레트 레그돌 (50% Invis) - 위아래 강타]
 --=============================================
 KickTab:CreateToggle({
     Name = "Pallet Ragdoll (50% Invis) - 위아래 강타",
@@ -288,7 +280,6 @@ KickTab:CreateToggle({
 
         local toysFolder = workspace:WaitForChild(plr.Name .. "SpawnedInToys", 5)
 
-        -- 정리 함수 (토글 off + 재실행 시 사용)
         local function stopPalletRagdoll()
             getgenv().palletRagdollActive = false
             if getgenv().ragdollConn then
@@ -314,7 +305,6 @@ KickTab:CreateToggle({
                 return
             end
 
-            -- 이전 팔레트 정리 후 재시작
             stopPalletRagdoll()
             getgenv().palletRagdollActive = true
 
@@ -325,7 +315,6 @@ KickTab:CreateToggle({
                 return
             end
 
-            -- 팔레트 소환
             task.spawn(function()
                 pcall(function()
                     SpawnToy:InvokeServer("PalletLightBrown", hrp.CFrame * CFrame.new(0, 10, 20), Vector3.zero)
@@ -350,14 +339,20 @@ KickTab:CreateToggle({
                 DestroyLine:FireServer(soundPart)
             end)
 
-            -- 투명화 및 충돌 제거 (50% 투명)
-            for _, v in ipairs(pallet:GetChildren()) do
-                if v:IsA("BasePart") then
-                    v.CanCollide = false
-                    v.CanQuery = false
-                    v.Transparency = 0.5   -- ★ 50% 투명 (원래 1이었음)
+            -- ★★ 50% 투명화 (중첩 파트까지 전부 + LocalTransparencyModifier 강제 리셋)
+            local function applyVisibility()
+                for _, v in ipairs(pallet:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        v.CanCollide = false
+                        v.CanQuery = false
+                        v.Transparency = 0.5
+                        v.LocalTransparencyModifier = 0   -- ★ 카메라 근접 자동 투명화 방지
+                    elseif v:IsA("Decal") or v:IsA("Texture") then
+                        v.Transparency = 0                -- ★ 데칼/텍스처도 투명화 해제
+                    end
                 end
             end
+            applyVisibility()
             pallet.Name = "PalletForRagdoll"
 
             local strikePhase = false
@@ -368,6 +363,16 @@ KickTab:CreateToggle({
                         getgenv().ragdollConn = nil
                     end
                     return
+                end
+
+                -- ★★ 매 프레임 강제 재적용 (게임 스크립트가 리셋하는 경우 대응)
+                for _, v in ipairs(pallet:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        v.LocalTransparencyModifier = 0
+                        if v.Transparency ~= 0.5 then
+                            v.Transparency = 0.5
+                        end
+                    end
                 end
 
                 local tChar = selectedKickPlayer and selectedKickPlayer.Character
@@ -388,7 +393,6 @@ KickTab:CreateToggle({
                             soundPart.AssemblyLinearVelocity = Vector3.new(0, 9e5, 0)
                         end
                     else
-                        -- 이미 레그돌 상태면 멀리 치워 렉 방지
                         soundPart.CFrame = CFrame.new(0, 9e9, 0)
                         soundPart.AssemblyLinearVelocity = Vector3.zero
                     end
@@ -409,4 +413,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "FIRE_PER_FRAME = 15 / Pallet 50% Invis 적용", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "FIRE_PER_FRAME = 15 / Pallet 50% Invis (LocalTransparencyModifier 강제 리셋)", Duration = 3})
