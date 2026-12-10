@@ -19,14 +19,18 @@ local rs = ReplicatedStorage
 --=============================================
 -- [글로벌 설정]
 --=============================================
-local KICK_RANGE = 27
-local FIRE_PER_FRAME = 15
+local KICK_RANGE = 27        -- ★ 범위 27 밖이면 상대한테 텔포
+
+-- ★★ 프레임당 발사 수 (살짝 하향: 15 → 14)
+-- 60fps 기준: 14 × 60 = 840발/초, SetOwner ≈ 420Hz, DestroyLine ≈ 420Hz (5:5)
+-- 30fps 기준: 14 × 30 = 420발/초, SetOwner ≈ 210Hz
+local FIRE_PER_FRAME = 14
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Balanced+)",
+    Name = "🔥 FSOF Extreme Kick Hub (Balanced+ 5:5)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -35,10 +39,10 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (균형 속도 / 6:5)
+-- [GRAB 탭] - F키 킥 그랩 (5:5)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (균형 속도 / 6:5 / 핑 안정화) ===")
+GrabTab:CreateSection("=== 킥 그랩 (5:5 / 핑 안정화) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -70,11 +74,12 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
+            -- ★ 매 프레임 고정 버스트 (5:5 비율)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % 11) + 1
+                local phase = ((fCounter - 1) % 10) + 1  -- 1~10 순환 (5 : 5)
                 
-                if phase <= 6 then
+                if phase <= 5 then
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, CFrame.lookAt(myRoot.Position, tgtRoot.Position))
                     end)
@@ -90,7 +95,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (균형 속도 / 6:5)",
+    Name = "F키 조준 킥 그랩 (5:5)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -112,7 +117,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥
+-- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 5:5)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -164,11 +169,13 @@ local function startKickLoop()
             
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             
+            -- ★ 범위 27 밖이면 상대한테 텔포
             if dist > KICK_RANGE then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
             else
+                -- ★ 범위 27 이내: y=20 고정 물리 잠금
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
                 if not tHRP:FindFirstChild("KickAlign") then
@@ -215,11 +222,12 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
+            -- ★ 매 프레임 고정 버스트 (5:5 비율)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % 11) + 1
+                local phase = ((kickCounter - 1) % 10) + 1  -- 1~10 순환 (5 : 5)
                 
-                if phase <= 6 then
+                if phase <= 5 then
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
                     end)
@@ -231,7 +239,7 @@ local function startKickLoop()
                 end
             end
             
-            task.wait()
+            task.wait()  -- 1프레임 대기
         end
     end)
 end
@@ -251,7 +259,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 균형 속도)",
+    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 5:5)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -333,22 +341,21 @@ KickTab:CreateToggle({
                 return
             end
 
-            -- 네트워크 소유권 획득
             pcall(function()
                 SetNetOwner:FireServer(soundPart, soundPart.CFrame)
                 DestroyLine:FireServer(soundPart)
             end)
 
-            -- ★★ 50% 투명화 (중첩 파트까지 전부 + LocalTransparencyModifier 강제 리셋)
+            -- 50% 투명화 (중첩 파트 전부 + LocalTransparencyModifier 리셋)
             local function applyVisibility()
                 for _, v in ipairs(pallet:GetDescendants()) do
                     if v:IsA("BasePart") then
                         v.CanCollide = false
                         v.CanQuery = false
                         v.Transparency = 0.5
-                        v.LocalTransparencyModifier = 0   -- ★ 카메라 근접 자동 투명화 방지
+                        v.LocalTransparencyModifier = 0
                     elseif v:IsA("Decal") or v:IsA("Texture") then
-                        v.Transparency = 0                -- ★ 데칼/텍스처도 투명화 해제
+                        v.Transparency = 0
                     end
                 end
             end
@@ -365,7 +372,7 @@ KickTab:CreateToggle({
                     return
                 end
 
-                -- ★★ 매 프레임 강제 재적용 (게임 스크립트가 리셋하는 경우 대응)
+                -- 매 프레임 강제 재적용
                 for _, v in ipairs(pallet:GetDescendants()) do
                     if v:IsA("BasePart") then
                         v.LocalTransparencyModifier = 0
@@ -413,4 +420,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "FIRE_PER_FRAME = 15 / Pallet 50% Invis (LocalTransparencyModifier 강제 리셋)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "FIRE_PER_FRAME = 14 / 5:5 (SetOwner ≈ 420Hz @60fps)", Duration = 3})
