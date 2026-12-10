@@ -17,11 +17,30 @@ local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
 --=============================================
+-- [★ 이전 실행 잔재 정리 - 핵심 수정 1]
+--=============================================
+getgenv().kickLoopRunning = false
+getgenv().FKeyAttackActive = false
+
+if getgenv().FSOF_Connections then
+    for _, c in ipairs(getgenv().FSOF_Connections) do
+        pcall(function() c:Disconnect() end)
+    end
+end
+getgenv().FSOF_Connections = {}
+
+task.wait(0.25) -- 이전 루프/커넥션이 완전히 종료될 때까지 대기
+
+local function trackConn(conn)
+    table.insert(getgenv().FSOF_Connections, conn)
+    return conn
+end
+
+--=============================================
 -- [글로벌 설정]
 --=============================================
-local KICK_RANGE = 27    -- ★ 범위 27 밖이면 상대한테 텔포
-local FIRE_BURST = 11    -- ★ 프레임당 발사 수 (SetOwner ≈ 360Hz 유지)
--- SetOwner 6 : Detroit 5 (사이클 11) → SO ≈ 360Hz / Detroit ≈ 300Hz
+local KICK_RANGE = 27
+local FIRE_BURST = 9   -- ★ 11 → 9 로 하향 (rate-limit 안전, SetOwner ≈ 295Hz)
 
 --=============================================
 -- [UI 생성]
@@ -36,14 +55,12 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (SetOwner 6 : Detroit 5 / 360Hz)
+-- [GRAB 탭]
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (SetOwner 6회 : Detroit 5회 / 350Hz) ===")
+GrabTab:CreateSection("=== 킥 그랩 (SetOwner 6회 : Detroit 5회 / ~295Hz) ===")
 
 getgenv().KickGrabActive = false
-getgenv().FKeyAttackActive = false
-local fAttackConnection = nil
 local fAttackTarget = nil
 local fCounter = 0
 
@@ -52,9 +69,17 @@ local function startFKeyAttack(targetPlayer)
     fAttackTarget = targetPlayer
     fCounter = 0
     
-    if fAttackConnection then fAttackConnection:Disconnect() end
+    -- ★ 이전 커넥션 확실히 제거
+    if getgenv().fAttackConnection then
+        pcall(function() getgenv().fAttackConnection:Disconnect() end)
+        getgenv().fAttackConnection = nil
+    end
     
-    fAttackConnection = RunService.Heartbeat:Connect(function()
+    -- ★ 워밍업: rate-limit 토큰 회복 대기
+    task.wait(0.2)
+    if not getgenv().FKeyAttackActive then return end
+    
+    getgenv().fAttackConnection = trackConn(RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
         
         local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
@@ -71,18 +96,15 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            -- ★ 프레임당 11회 버스트 → SetOwner 약 360Hz, Detroit 약 300Hz
             for _ = 1, FIRE_BURST do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % 11) + 1  -- 1~11 순환 (6 : 5)
+                local phase = ((fCounter - 1) % 11) + 1
                 
                 if phase <= 6 then
-                    -- SetNetworkOwner (상대 몸통에 6회)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, CFrame.lookAt(myRoot.Position, tgtRoot.Position))
                     end)
                 else
-                    -- Detroit (상대 몸통에 5회)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tgtRoot, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tgtRoot)
@@ -90,20 +112,26 @@ local function startFKeyAttack(targetPlayer)
                 end
             end
         end
-    end)
+    end))
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (350Hz / 6:5)",
+    Name = "F키 조준 킥 그랩",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
+        
         if getgenv().FKeyAttackActive then 
             getgenv().FKeyAttackActive = false
             fAttackTarget = nil
-            if fAttackConnection then fAttackConnection:Disconnect() end
+            if getgenv().fAttackConnection then
+                pcall(function() getgenv().fAttackConnection:Disconnect() end)
+                getgenv().fAttackConnection = nil
+            end
+            task.wait(0.15) -- ★ 루프 종료 대기
             return 
         end
+        
         local target = nil 
         for _, p in pairs(Players:GetPlayers()) do 
             if p ~= plr and p.Character then target = p break end 
@@ -113,12 +141,12 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (범위 27 텔포 + 360Hz / 6:5)
+-- [KICK 탭] - ★ 루프 ID 방식으로 이중 실행 방지
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
-local kickLoopRunning = false
 local kickCounter = 0
+local kickLoopID = 0  -- ★ 루프 세대 번호
 
 KickTab:CreateInput({
     Name = "Add Target (타겟 닉네임 입력)",
@@ -133,23 +161,28 @@ KickTab:CreateInput({
                 break
             end
         end
-        
         if not found then 
             Rayfield:Notify({Title = "오류", Content = "해당 유저를 찾을 수 없습니다.", Duration = 2})
             return 
         end
-        
         selectedKickPlayer = found
         Rayfield:Notify({Title = "타겟 설정됨", Content = found.Name .. "님이 타겟으로 설정되었습니다.", Duration = 2})
     end
 })
 
 local function startKickLoop()
-    kickLoopRunning = true
+    -- ★ 이전 루프 무효화
+    kickLoopID = kickLoopID + 1
+    local myID = kickLoopID
+    getgenv().kickLoopRunning = true
     kickCounter = 0
     
+    -- ★ 워밍업: 이전 실행의 잔여 리모트가 빠지고 rate-limit 토큰 회복될 때까지
+    task.wait(0.25)
+    if myID ~= kickLoopID or not getgenv().kickLoopRunning then return end
+    
     task.spawn(function()
-        while kickLoopRunning do
+        while getgenv().kickLoopRunning and myID == kickLoopID do
             if not selectedKickPlayer then break end
             
             local myChar = plr.Character
@@ -159,19 +192,17 @@ local function startKickLoop()
             local tHum   = tChar and tChar:FindFirstChild("Humanoid")
             
             if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
-                task.wait(0.01)
+                task.wait(0.02)
                 continue
             end
             
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             
-            -- ★★★ 범위 27 밖이면 상대한테 텔포 ★★★
             if dist > KICK_RANGE then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
             else
-                -- ★ 범위 27 이내: y=20 고정 물리 잠금
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
                 if not tHRP:FindFirstChild("KickAlign") then
@@ -181,34 +212,26 @@ local function startKickLoop()
                         end
                     end
                     
-                    local att0 = Instance.new("Attachment", tHRP)
-                    att0.Name = "KickAtt0"
-                    local att1 = Instance.new("Attachment", workspace.Terrain)
-                    att1.Name = "KickAtt1"
+                    local att0 = Instance.new("Attachment", tHRP); att0.Name = "KickAtt0"
+                    local att1 = Instance.new("Attachment", workspace.Terrain); att1.Name = "KickAtt1"
                     
-                    local alignPos = Instance.new("AlignPosition")
-                    alignPos.Name = "KickAlign"
-                    alignPos.Attachment0 = att0
-                    alignPos.Attachment1 = att1
-                    alignPos.MaxForce = math.huge
-                    alignPos.Responsiveness = 300
-                    alignPos.RigidityEnabled = true
-                    alignPos.Parent = tHRP
+                    local ap = Instance.new("AlignPosition")
+                    ap.Name = "KickAlign"
+                    ap.Attachment0 = att0; ap.Attachment1 = att1
+                    ap.MaxForce = math.huge; ap.Responsiveness = 300; ap.RigidityEnabled = true
+                    ap.Parent = tHRP
                     
-                    local alignRot = Instance.new("AlignOrientation")
-                    alignRot.Name = "KickRot"
-                    alignRot.Attachment0 = att0
-                    alignRot.MaxTorque = math.huge
-                    alignRot.Responsiveness = 300
-                    alignRot.RigidityEnabled = true
-                    alignRot.Parent = tHRP
+                    local ar = Instance.new("AlignOrientation")
+                    ar.Name = "KickRot"
+                    ar.Attachment0 = att0
+                    ar.MaxTorque = math.huge; ar.Responsiveness = 300; ar.RigidityEnabled = true
+                    ar.Parent = tHRP
                 end
                 
                 local align = tHRP:FindFirstChild("KickAlign")
                 if align and align.Attachment1 then
                     align.Attachment1.WorldPosition = targetPos
                 end
-                
                 local rot = tHRP:FindFirstChild("KickRot")
                 if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
                 
@@ -218,18 +241,15 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★★★ 버스트 발사 (프레임당 11회 → 6:5 패턴 → SetOwner 약 360Hz) ★★★
             for _ = 1, FIRE_BURST do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % 11) + 1  -- 1~11 순환
+                local phase = ((kickCounter - 1) % 11) + 1
                 
                 if phase <= 6 then
-                    -- SetNetworkOwner (상대 몸통에 6회)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
                     end)
                 else
-                    -- Detroit (상대 몸통에 5회)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tHRP, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
@@ -237,13 +257,16 @@ local function startKickLoop()
                 end
             end
             
-            task.wait()  -- 1프레임 대기
+            task.wait()
         end
     end)
 end
 
 local function stopKickLoop()
-    kickLoopRunning = false
+    getgenv().kickLoopRunning = false
+    kickLoopID = kickLoopID + 1  -- ★ 다음 실행 세대와 겹치지 않게
+    task.wait(0.15)              -- ★ 루프가 확실히 종료되도록 대기
+    
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
         if tHRP then
@@ -257,7 +280,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (y=20 고정 / 범위 27 텔포 / 350Hz)",
+    Name = "블롭맨 오너 킥 (y=20 / 범위 27 텔포 / ~295Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -272,7 +295,7 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [팔레트 레그돌 (Invis) - 위아래 강타]
+-- [팔레트 레그돌]
 --=============================================
 KickTab:CreateToggle({
     Name = "Pallet Ragdoll (Invis) - 위아래 강타",
@@ -280,7 +303,6 @@ KickTab:CreateToggle({
     Default = false,
     Callback = function(Value)
         local RS = ReplicatedStorage
-        local RunService = game:GetService("RunService")
         local DestroyToy = RS:WaitForChild("MenuToys"):WaitForChild("DestroyToy")
         local SetNetOwner = RS:WaitForChild("GrabEvents"):WaitForChild("SetNetworkOwner")
         local DestroyLine = RS:WaitForChild("GrabEvents"):WaitForChild("DestroyGrabLine")
@@ -296,64 +318,49 @@ KickTab:CreateToggle({
 
         if Value then
             if not selectedKickPlayer then
-                Rayfield:Notify({Title = "알림", Content = "Select target first (타겟을 먼저 입력해주세요)", Duration = 3})
+                Rayfield:Notify({Title = "알림", Content = "Select target first", Duration = 3})
                 return
             end
-
             getgenv().palletRagdollActive = true
             getgenv().PalletForRagdoll = nil
-            
-            if getgenv().palletCacheConn then
-                getgenv().palletCacheConn:Disconnect()
-            end
+            if getgenv().palletCacheConn then getgenv().palletCacheConn:Disconnect() end
             clearAttackLoop()
 
             if not toysFolder then
-                Rayfield:Notify({Title = "오류", Content = "토이 폴더 없음 (캐릭터 재생성 후 시도)", Duration = 3})
+                Rayfield:Notify({Title = "오류", Content = "토이 폴더 없음", Duration = 3})
                 return
             end
 
             getgenv().palletCacheConn = toysFolder.ChildAdded:Connect(function(child)
                 if not getgenv().palletRagdollActive then return end
                 if child.Name ~= "PalletLightBrown" and child.Name ~= "PalletForRagdoll" then return end
-
                 local soundPart = child:WaitForChild("SoundPart", 3)
                 if not soundPart then return end
-
                 pcall(function()
                     SetNetOwner:FireServer(soundPart, soundPart.CFrame)
                     DestroyLine:FireServer(soundPart)
                 end)
-
                 local partOwner = soundPart:WaitForChild("PartOwner", 1)
                 if partOwner and partOwner.Value == lpName then
                     for _, v in pairs(child:GetChildren()) do
                         if v:IsA("BasePart") then
-                            v.CanCollide = false
-                            v.CanQuery = false
-                            v.Transparency = 1 
+                            v.CanCollide = false; v.CanQuery = false; v.Transparency = 1 
                         end
                     end
-
                     child.Name = "PalletForRagdoll"
                     getgenv().PalletForRagdoll = child
-
                     local strikePhase = false
 
                     getgenv().ragdollSteppedConn = RunService.Stepped:Connect(function()
                         if not getgenv().palletRagdollActive or not child.Parent then 
-                            clearAttackLoop()
-                            return 
+                            clearAttackLoop() return 
                         end
-
                         local tChar = selectedKickPlayer and selectedKickPlayer.Character
                         local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
                         local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
-
                         if tRoot and tHum and soundPart.Parent and tHum.Health > 0 then
                             local ragdolledVal = tHum:FindFirstChild("Ragdolled")
                             local isRagdolled = ragdolledVal and ragdolledVal.Value or false
-
                             if not isRagdolled then
                                 strikePhase = not strikePhase
                                 if strikePhase then
@@ -391,39 +398,29 @@ KickTab:CreateToggle({
             getgenv().spawnNewPallet = function()
                 if not getgenv().palletRagdollActive then return end
                 if getgenv().PalletForRagdoll and getgenv().PalletForRagdoll.Parent then return end
-                
                 local c = plr.Character
                 local h = c and c:FindFirstChild("HumanoidRootPart")
                 if not h then return end
-
                 task.spawn(function()
                     pcall(function()
                         RS.MenuToys.SpawnToyRemoteFunction:InvokeServer(
-                            "PalletLightBrown",
-                            h.CFrame * CFrame.new(0, 10, 20),
-                            Vector3.zero
-                        )
+                            "PalletLightBrown", h.CFrame * CFrame.new(0, 10, 20), Vector3.zero)
                     end)
                 end)
             end
-
             getgenv().spawnNewPallet()
         else
             getgenv().palletRagdollActive = false
             clearAttackLoop()
-
             if getgenv().palletCacheConn then
                 getgenv().palletCacheConn:Disconnect()
                 getgenv().palletCacheConn = nil
             end
-
             local pallet = getgenv().PalletForRagdoll
             if pallet and pallet.Parent then
                 pcall(function() DestroyToy:FireServer(pallet) end)
             end
-
             getgenv().PalletForRagdoll = nil
-
             if toysFolder and toysFolder:FindFirstChild("PalletForRagdoll") then
                 pcall(function() DestroyToy:FireServer(toysFolder.PalletForRagdoll) end)
             end
@@ -431,10 +428,7 @@ KickTab:CreateToggle({
     end,
 })
 
---=============================================
--- [Settings 탭]
---=============================================
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "범위 27 텔포 + SetOwner 360Hz(6:5) 최적화 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "이중루프 방지 + SetOwner ~295Hz (6:5) 최적화", Duration = 3})
