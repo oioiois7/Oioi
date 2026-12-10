@@ -20,13 +20,16 @@ local rs = ReplicatedStorage
 -- [글로벌 설정]
 --=============================================
 local KICK_RANGE = 27
-local FIRE_PER_FRAME = 11
+-- ★★ SetOwner 킥 Hz 상향 (11 → 13)
+-- 60fps 기준: 13 × 60 = 780발/초, SetOwner ≈ 390Hz, DestroyLine ≈ 390Hz (6:6)
+-- 30fps 기준: 13 × 30 = 390발/초, SetOwner ≈ 195Hz
+local FIRE_PER_FRAME = 13
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 13Hz)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -206,7 +209,6 @@ local function startKickLoop()
                 
                 ---------------------------------------------------------
                 -- ★ 몸통(HRP)에만 AlignPosition + AlignOrientation
-                -- 팔다리 락 없음 → 관절이 자연스럽게 처리 + SetOwner 킥 고정력 복원
                 ---------------------------------------------------------
                 local att0 = tHRP:FindFirstChild("KickAtt0")
                 if not att0 then
@@ -245,7 +247,6 @@ local function startKickLoop()
                     rot.Parent = tHRP
                 end
                 
-                -- 매 프레임 강제 재적용 (게임 리셋 무력화)
                 align.Position = targetPos
                 align.MaxForce = math.huge
                 align.MaxVelocity = math.huge
@@ -263,7 +264,7 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ SetOwner / DestroyLine 버스트 (6:6)
+            -- ★ SetOwner / DestroyLine 버스트 (6:6 / FIRE_PER_FRAME = 13)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 12) + 1
@@ -302,7 +303,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (몸통 락 / 6:6 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 6:6 / 27 텔포 / 13Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -461,4 +462,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock Only / 6:6 / FIRE_PER_FRAME = 11", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 6:6 / FIRE_PER_FRAME = 13 (≈390Hz @60fps)", Duration = 3})
