@@ -20,16 +20,17 @@ local rs = ReplicatedStorage
 -- [글로벌 설정]
 --=============================================
 local KICK_RANGE = 27
--- ★★ 프레임당 발사 수 (Hz 하향: 14 → 12)
--- 60fps 기준: 12 × 60 = 720발/초, SetOwner ≈ 360Hz, DestroyLine ≈ 360Hz (5:5)
--- 30fps 기준: 12 × 30 = 360발/초, SetOwner ≈ 180Hz
-local FIRE_PER_FRAME = 12
+-- ★★ 프레임당 발사 수 (Hz 하향: 12 → 10)
+-- 60fps 기준: 10 × 60 = 600발/초
+-- 6:6 비율 → SetOwner ≈ 300Hz, DestroyLine ≈ 300Hz
+-- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 150Hz
+local FIRE_PER_FRAME = 10
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Balanced 5:5 Torso)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso 6:6)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -38,23 +39,32 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (Torso 기준 5:5)
+-- [헬퍼: Torso 정확 조회]
+--=============================================
+-- R6: Torso / R15: UpperTorso / 최후 폴백: HumanoidRootPart
+-- 매번 새로 조회해서 죽음/리스폰/부위변경에도 대응
+local function getTorso(character)
+    if not character or not character.Parent then return nil end
+    local torso = character:FindFirstChild("Torso")
+    if torso and torso:IsA("BasePart") then return torso end
+    local upper = character:FindFirstChild("UpperTorso")
+    if upper and upper:IsA("BasePart") then return upper end
+    local hrp = character:FindFirstChild("HumanoidRootPart")
+    if hrp and hrp:IsA("BasePart") then return hrp end
+    return nil
+end
+
+--=============================================
+-- [GRAB 탭] - F키 킥 그랩 (Torso 6:6)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (Torso 5:5 / Hz 하향) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 정확 6:6 / Hz 하향) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
 local fAttackConnection = nil
 local fAttackTarget = nil
 local fCounter = 0
-
-local function getTorso(character)
-    if not character then return nil end
-    return character:FindFirstChild("Torso")
-        or character:FindFirstChild("UpperTorso")
-        or character:FindFirstChild("HumanoidRootPart")
-end
 
 local function startFKeyAttack(targetPlayer)
     getgenv().FKeyAttackActive = true
@@ -66,13 +76,22 @@ local function startFKeyAttack(targetPlayer)
     fAttackConnection = RunService.Heartbeat:Connect(function(dt)
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
         
-        local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        local myChar = plr.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myRoot then return end
+        
         local tgtChar = fAttackTarget.Character
-        local tgtRoot = tgtChar and tgtChar:FindFirstChild("HumanoidRootPart")
-        local tgtHum  = tgtChar and tgtChar:FindFirstChild("Humanoid")
+        if not tgtChar or not tgtChar.Parent then return end
+        
+        local tgtRoot = tgtChar:FindFirstChild("HumanoidRootPart")
+        local tgtHum  = tgtChar:FindFirstChild("Humanoid")
+        -- ★ 매 이터레이션마다 Torso 재조회 (죽음/리스폰/부위변경 대응)
         local tTorso  = getTorso(tgtChar)
         
-        if not myRoot or not tgtRoot or not tTorso then return end
+        if not tgtRoot or not tTorso then return end
+        -- ★ 유효성 검증: Torso의 부모가 실제 타겟 캐릭터인지 확인
+        if tTorso.Parent ~= tgtChar then return end
+        if tgtHum and tgtHum.Health <= 0 then return end
         
         tgtRoot.AssemblyLinearVelocity = Vector3.zero
         if tgtHum then tgtHum.PlatformStand = true end
@@ -81,15 +100,21 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
+            -- ★ 매 프레임 고정 버스트 (6:6 비율)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % 10) + 1
+                local phase = ((fCounter - 1) % 12) + 1  -- 1~12 순환 (6 : 6)
                 
-                if phase <= 5 then
+                -- CFrame은 항상 "내 위치 → 상대 Torso" 방향 (일관성)
+                local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
+                
+                if phase <= 6 then
+                    -- ★ SetOwner를 상대 Torso에 정확히 호출
                     pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, CFrame.lookAt(myRoot.Position, tTorso.Position))
+                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
                 else
+                    -- ★ DestroyLine을 상대 Torso에 정확히 호출
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -101,7 +126,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (Torso 5:5)",
+    Name = "F키 조준 킥 그랩 (Torso 6:6)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -123,7 +148,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (Torso 기준 5:5)
+-- [KICK 탭] - 블롭맨 오너 킥 (Torso 6:6)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -165,11 +190,22 @@ local function startKickLoop()
             local myChar = plr.Character
             local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar  = selectedKickPlayer.Character
-            local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            local tHum   = tChar and tChar:FindFirstChild("Humanoid")
+            if not (myChar and myHRP and tChar and tChar.Parent) then
+                task.wait(0.01)
+                continue
+            end
+            
+            local tHRP   = tChar:FindFirstChild("HumanoidRootPart")
+            local tHum   = tChar:FindFirstChild("Humanoid")
+            -- ★ 매 이터레이션마다 Torso 재조회
             local tTorso = getTorso(tChar)
             
-            if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0 and tTorso) then
+            if not (tHRP and tHum and tHum.Health > 0 and tTorso) then
+                task.wait(0.01)
+                continue
+            end
+            -- ★ 유효성 검증
+            if tTorso.Parent ~= tChar then
                 task.wait(0.01)
                 continue
             end
@@ -227,13 +263,17 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
+            -- ★ 매 프레임 고정 버스트 (6:6 비율)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % 10) + 1
+                local phase = ((kickCounter - 1) % 12) + 1  -- 1~12 순환 (6 : 6)
                 
-                if phase <= 5 then
+                -- CFrame은 항상 "내 위치 → 상대 Torso" 방향
+                local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
+                
+                if phase <= 6 then
                     pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, CFrame.lookAt(myHRP.Position, tTorso.Position))
+                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
                 else
                     pcall(function()
@@ -263,7 +303,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (Torso 5:5 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (Torso 정확 6:6 / 27 텔포)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -422,4 +462,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso 5:5 / FIRE_PER_FRAME = 12 (SetOwner ≈ 360Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso 6:6 / FIRE_PER_FRAME = 10 (SetOwner ≈ 300Hz @60fps)", Duration = 3})
