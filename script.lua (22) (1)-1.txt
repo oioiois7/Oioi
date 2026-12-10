@@ -26,7 +26,7 @@ local FIRE_PER_FRAME = 11
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Full Limb Lock)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -46,112 +46,6 @@ local function getTorso(character)
     local hrp = character:FindFirstChild("HumanoidRootPart")
     if hrp and hrp:IsA("BasePart") then return hrp end
     return nil
-end
-
---=============================================
--- [헬퍼: 표준 자세 오프셋 (항상 똑바로 선 자세)]
---=============================================
-local STANDARD_OFFSETS_R6 = {
-    ["Head"]      = Vector3.new(0, 1.5, 0),
-    ["Torso"]     = Vector3.new(0, 0, 0),
-    ["Left Arm"]  = Vector3.new(-1.5, 0, 0),
-    ["Right Arm"] = Vector3.new(1.5, 0, 0),
-    ["Left Leg"]  = Vector3.new(-0.5, -2, 0),
-    ["Right Leg"] = Vector3.new(0.5, -2, 0),
-}
-
-local STANDARD_OFFSETS_R15 = {
-    ["Head"]          = Vector3.new(0, 1.5, 0),
-    ["UpperTorso"]    = Vector3.new(0, 0.4, 0),
-    ["LowerTorso"]    = Vector3.new(0, -0.4, 0),
-    ["LeftUpperArm"]  = Vector3.new(-1, 0.5, 0),
-    ["LeftLowerArm"]  = Vector3.new(-1, -0.5, 0),
-    ["LeftHand"]      = Vector3.new(-1, -1.2, 0),
-    ["RightUpperArm"] = Vector3.new(1, 0.5, 0),
-    ["RightLowerArm"] = Vector3.new(1, -0.5, 0),
-    ["RightHand"]     = Vector3.new(1, -1.2, 0),
-    ["LeftUpperLeg"]  = Vector3.new(-0.5, -1, 0),
-    ["LeftLowerLeg"]  = Vector3.new(-0.5, -2, 0),
-    ["LeftFoot"]      = Vector3.new(-0.5, -2.5, 0),
-    ["RightUpperLeg"] = Vector3.new(0.5, -1, 0),
-    ["RightLowerLeg"] = Vector3.new(0.5, -2, 0),
-    ["RightFoot"]     = Vector3.new(0.5, -2.5, 0),
-}
-
-local LIMB_NAMES = {
-    "Torso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg",
-    "UpperTorso", "LowerTorso",
-    "LeftUpperArm", "LeftLowerArm", "LeftHand",
-    "RightUpperArm", "RightLowerArm", "RightHand",
-    "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
-    "RightUpperLeg", "RightLowerLeg", "RightFoot",
-}
-
-local function clearLimbLock(char)
-    if not char or not char.Parent then return end
-    for _, name in ipairs(LIMB_NAMES) do
-        local part = char:FindFirstChild(name)
-        if part and part:IsA("BasePart") then
-            for _, c in pairs(part:GetChildren()) do
-                if c.Name == "KickLimbAtt" or c.Name == "KickLimbAlign" then
-                    c:Destroy()
-                end
-            end
-        end
-    end
-end
-
--- ★★ 캡처 대신 표준 오프셋 사용 (항상 똑바로 선 자세)
-local function setupLimbLock(char, hrp)
-    clearLimbLock(char)
-    local isR15 = char:FindFirstChild("UpperTorso") ~= nil
-    local standard = isR15 and STANDARD_OFFSETS_R15 or STANDARD_OFFSETS_R6
-    local offsets, parts = {}, {}
-    for _, name in ipairs(LIMB_NAMES) do
-        local part = char:FindFirstChild(name)
-        if part and part:IsA("BasePart") then
-            parts[name] = part
-            -- 표준 오프셋 사용 (없으면 현재 위치로 폴백)
-            offsets[name] = standard[name] or (part.Position - hrp.Position)
-        end
-    end
-    return { char = char, offsets = offsets, parts = parts, isR15 = isR15 }
-end
-
-local function updateLimbLock(lockData, basePos, tChar)
-    if not lockData or lockData.char ~= tChar then return end
-    for name, part in pairs(lockData.parts) do
-        if part.Parent == tChar then
-            local offset = lockData.offsets[name]
-            if offset then
-                local att = part:FindFirstChild("KickLimbAtt")
-                if not att then
-                    att = Instance.new("Attachment")
-                    att.Name = "KickLimbAtt"
-                    att.Parent = part
-                end
-
-                local align = part:FindFirstChild("KickLimbAlign")
-                if not align then
-                    align = Instance.new("AlignPosition")
-                    align.Name = "KickLimbAlign"
-                    align.Mode = Enum.PositionAlignmentMode.OneAttachment
-                    align.Attachment0 = att
-                    align.MaxForce = math.huge
-                    align.MaxVelocity = math.huge
-                    align.Responsiveness = 500
-                    align.RigidityEnabled = true
-                    align.Parent = part
-                end
-
-                align.Position = basePos + offset
-                align.MaxForce = math.huge
-                align.MaxVelocity = math.huge
-                align.Responsiveness = 500
-                align.RigidityEnabled = true
-            end
-        end
-    end
 end
 
 --=============================================
@@ -241,7 +135,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (Full Limb Lock + 표준 자세)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락만 / 6:6)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -275,7 +169,6 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
     kickCounter = 0
-    getgenv().limbLock = nil
     
     task.spawn(function()
         while kickLoopRunning do
@@ -308,13 +201,13 @@ local function startKickLoop()
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
-                if getgenv().limbLock then
-                    clearLimbLock(getgenv().limbLock.char)
-                    getgenv().limbLock = nil
-                end
             else
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
+                ---------------------------------------------------------
+                -- ★ 몸통(HRP)에만 AlignPosition + AlignOrientation
+                -- 팔다리 락 없음 → 관절이 자연스럽게 처리 + SetOwner 킥 고정력 복원
+                ---------------------------------------------------------
                 local att0 = tHRP:FindFirstChild("KickAtt0")
                 if not att0 then
                     att0 = Instance.new("Attachment")
@@ -352,6 +245,7 @@ local function startKickLoop()
                     rot.Parent = tHRP
                 end
                 
+                -- 매 프레임 강제 재적용 (게임 리셋 무력화)
                 align.Position = targetPos
                 align.MaxForce = math.huge
                 align.MaxVelocity = math.huge
@@ -363,18 +257,13 @@ local function startKickLoop()
                 rot.Responsiveness = 500
                 rot.RigidityEnabled = true
                 
-                -- ★ 표준 자세 오프셋으로 팔다리 락
-                if not getgenv().limbLock or getgenv().limbLock.char ~= tChar then
-                    getgenv().limbLock = setupLimbLock(tChar, tHRP)
-                end
-                updateLimbLock(getgenv().limbLock, targetPos, tChar)
-                
                 tHRP.AssemblyLinearVelocity = Vector3.zero
                 tHRP.AssemblyAngularVelocity = Vector3.zero
                 tHum.PlatformStand = true
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
+            -- ★ SetOwner / DestroyLine 버스트 (6:6)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 12) + 1
@@ -410,14 +299,10 @@ local function stopKickLoop()
             end
         end
     end
-    if getgenv().limbLock then
-        clearLimbLock(getgenv().limbLock.char)
-        getgenv().limbLock = nil
-    end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (전신 락 / 표준자세 / 6:6 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 6:6 / 27 텔포)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -576,4 +461,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Full Limb Lock (표준자세) / 6:6 / FIRE_PER_FRAME = 11", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock Only / 6:6 / FIRE_PER_FRAME = 11", Duration = 3})
