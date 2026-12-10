@@ -20,16 +20,17 @@ local rs = ReplicatedStorage
 -- [글로벌 설정]
 --=============================================
 local KICK_RANGE = 27
--- ★★ SetOwner 킥 Hz 상향 (11 → 13)
--- 60fps 기준: 13 × 60 = 780발/초, SetOwner ≈ 390Hz, DestroyLine ≈ 390Hz (6:6)
--- 30fps 기준: 13 × 30 = 390발/초, SetOwner ≈ 195Hz
-local FIRE_PER_FRAME = 13
+-- ★★ SetOwner 킥 Hz (분수 지원: 12.5)
+-- 60fps 기준: 12.5 × 60 = 750발/초, SetOwner ≈ 375Hz, DestroyLine ≈ 375Hz (6:6)
+-- 30fps 기준: 12.5 × 30 = 375발/초, SetOwner ≈ 187.5Hz
+-- 누적기 방식으로 12발/13발을 번갈아 발사 → 평균 12.5발/프레임
+local FIRE_PER_FRAME = 12.5
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 13Hz)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 12.5Hz)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -55,18 +56,20 @@ end
 -- [GRAB 탭] - F키 킥 그랩 (Torso 6:6)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (Torso 정확 6:6) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 정확 6:6 / 12.5Hz) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
 local fAttackConnection = nil
 local fAttackTarget = nil
 local fCounter = 0
+local fAccum = 0   -- ★ 분수 Hz 누적기
 
 local function startFKeyAttack(targetPlayer)
     getgenv().FKeyAttackActive = true
     fAttackTarget = targetPlayer
     fCounter = 0
+    fAccum = 0
     
     if fAttackConnection then fAttackConnection:Disconnect() end
     
@@ -95,7 +98,12 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
-            for _ = 1, FIRE_PER_FRAME do
+            -- ★ 분수 Hz 누적기
+            fAccum = fAccum + FIRE_PER_FRAME
+            local burstCount = math.floor(fAccum)
+            fAccum = fAccum - burstCount
+            
+            for _ = 1, burstCount do
                 fCounter = fCounter + 1
                 local phase = ((fCounter - 1) % 12) + 1
                 local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
@@ -116,7 +124,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (Torso 6:6)",
+    Name = "F키 조준 킥 그랩 (Torso 6:6 / 12.5Hz)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -138,7 +146,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (몸통 락만 / 6:6)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 12.5Hz)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -172,6 +180,7 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
     kickCounter = 0
+    local kickAccum = 0   -- ★ 분수 Hz 누적기
     
     task.spawn(function()
         while kickLoopRunning do
@@ -264,8 +273,12 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ SetOwner / DestroyLine 버스트 (6:6 / FIRE_PER_FRAME = 13)
-            for _ = 1, FIRE_PER_FRAME do
+            -- ★ 분수 Hz 누적기 (12.5)
+            kickAccum = kickAccum + FIRE_PER_FRAME
+            local burstCount = math.floor(kickAccum)
+            kickAccum = kickAccum - burstCount
+            
+            for _ = 1, burstCount do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 12) + 1
                 local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
@@ -303,7 +316,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (몸통 락 / 6:6 / 27 텔포 / 13Hz)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 6:6 / 27 텔포 / 12.5Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -462,4 +475,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 6:6 / FIRE_PER_FRAME = 13 (≈390Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 6:6 / FIRE_PER_FRAME = 12.5 (≈375Hz @60fps)", Duration = 3})
