@@ -21,15 +21,16 @@ local rs = ReplicatedStorage
 --=============================================
 local KICK_RANGE = 27        -- ★ 범위 27 밖이면 상대한테 텔포
 
--- ★★ 프레임당 발사 수 (핑 안정화: 25 → 12)
--- 60fps 기준: 12 × 60 = 720발/초, SetOwner = 720 × 6/11 ≈ 393Hz
-local FIRE_PER_FRAME = 12
+-- ★★ 프레임당 발사 수 (핑 안정화: 12 → 15)  ← 변경됨
+-- 60fps 기준: 15 × 60 = 900발/초, SetOwner ≈ 490Hz
+-- 30fps 기준: 15 × 30 = 450발/초, SetOwner ≈ 245Hz
+local FIRE_PER_FRAME = 15    -- ← 12에서 15로 상향
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Balanced)",
+    Name = "🔥 FSOF Extreme Kick Hub (Balanced+)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -41,7 +42,7 @@ local Window = Rayfield:CreateWindow({
 -- [GRAB 탭] - F키 킥 그랩 (균형 속도 / 6:5)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (균형 속도 / 6:5) ===")
+GrabTab:CreateSection("=== 킥 그랩 (균형 속도 / 6:5 / 핑 안정화) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -62,12 +63,18 @@ local function startFKeyAttack(targetPlayer)
         local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
         local tgtChar = fAttackTarget.Character
         local tgtRoot = tgtChar and tgtChar:FindFirstChild("HumanoidRootPart")
+        local tgtHum  = tgtChar and tgtChar:FindFirstChild("Humanoid")
         
         if not myRoot or not tgtRoot then return end
         
-        -- (뒤집어서 고정하는 로직 제거됨)
+        tgtRoot.AssemblyLinearVelocity = Vector3.zero
+        if tgtHum then tgtHum.PlatformStand = true end
+        
+        local camCF = camera.CFrame
+        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
+            -- ★ 매 프레임 고정 버스트 (FIRE_PER_FRAME = 15)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
                 local phase = ((fCounter - 1) % 11) + 1  -- 1~11 순환 (6 : 5)
@@ -167,10 +174,55 @@ local function startKickLoop()
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
+            else
+                -- ★ 범위 27 이내: y=20 고정 물리 잠금
+                local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+                
+                if not tHRP:FindFirstChild("KickAlign") then
+                    for _, v in pairs(tHRP:GetChildren()) do
+                        if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                            v:Destroy()
+                        end
+                    end
+                    
+                    local att0 = Instance.new("Attachment", tHRP)
+                    att0.Name = "KickAtt0"
+                    local att1 = Instance.new("Attachment", workspace.Terrain)
+                    att1.Name = "KickAtt1"
+                    
+                    local alignPos = Instance.new("AlignPosition")
+                    alignPos.Name = "KickAlign"
+                    alignPos.Attachment0 = att0
+                    alignPos.Attachment1 = att1
+                    alignPos.MaxForce = math.huge
+                    alignPos.Responsiveness = 300
+                    alignPos.RigidityEnabled = true
+                    alignPos.Parent = tHRP
+                    
+                    local alignRot = Instance.new("AlignOrientation")
+                    alignRot.Name = "KickRot"
+                    alignRot.Attachment0 = att0
+                    alignRot.MaxTorque = math.huge
+                    alignRot.Responsiveness = 300
+                    alignRot.RigidityEnabled = true
+                    alignRot.Parent = tHRP
+                end
+                
+                local align = tHRP:FindFirstChild("KickAlign")
+                if align and align.Attachment1 then
+                    align.Attachment1.WorldPosition = targetPos
+                end
+                
+                local rot = tHRP:FindFirstChild("KickRot")
+                if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
+                
+                tHRP.AssemblyLinearVelocity = Vector3.zero
+                tHRP.AssemblyAngularVelocity = Vector3.zero
+                tHum.PlatformStand = true
+                tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
-            -- (뒤집어서 고정하는 로직 제거됨)
             
-            -- ★ 매 프레임 고정 버스트
+            -- ★ 매 프레임 고정 버스트 (FIRE_PER_FRAME = 15)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
                 local phase = ((kickCounter - 1) % 11) + 1
@@ -194,10 +246,20 @@ end
 
 local function stopKickLoop()
     kickLoopRunning = false
+    if selectedKickPlayer and selectedKickPlayer.Character then
+        local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if tHRP then
+            for _, v in pairs(tHRP:GetChildren()) do
+                if v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                    v:Destroy()
+                end
+            end
+        end
+    end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (27 텔포 / 균형 속도)",
+    Name = "블롭맨 오너 킥 (y=20 / 27 텔포 / 균형 속도)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -375,4 +437,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "뒤집어서 고정하는 로직 제거 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "핑 안정화+: FIRE_PER_FRAME = 15 (SetOwner ≈ 490Hz @60fps)", Duration = 3})
