@@ -96,7 +96,8 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (7:6 패턴 / 350·250Hz / Torso)
+-- [KICK 탭] - 블롭맨 오너 킥
+-- SetOwner ×7 @500Hz → Destroy ×6 @250Hz, 상대 Torso 대상
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -127,21 +128,28 @@ KickTab:CreateInput({
     end
 })
 
--- ★ 고속 발사 스레드 (SetOwner ×7 @350Hz → Destroy ×6 @250Hz, 상대 Torso 대상)
+-- ★ 고속 발사 스레드
+--   SetOwner ×7 @500Hz  /  Destroy ×6 @250Hz
+--   상대 몸통(UpperTorso/Torso) 대상
 local function startFastFiring()
-    local patternState = 1     -- 1 = SetOwner 페이즈, 2 = Destroy 페이즈
+    local SETOWNER_RATE = 500   -- 500Hz (60fps에서도 실효 ~480Hz → 최소 400Hz 보장)
+    local DESTROY_RATE   = 250
+    local SETOWNER_COUNT = 7
+    local DESTROY_COUNT  = 6
+
+    local patternState = 1
     local setOwnerDone = 0
-    local destroyDone = 0
+    local destroyDone  = 0
     local accum = 0
+    local MAX_ITER_PER_FRAME = 64   -- ★ 무한루프/폭주 방지
 
     return RunService.Heartbeat:Connect(function(dt)
         if not kickLoopRunning or not selectedKickPlayer then return end
-        dt = math.min(dt, 0.1)  -- 프리징 후 폭주 방지
+        dt = math.min(dt, 0.1)
 
         local tChar = selectedKickPlayer.Character
         if not tChar then return end
 
-        -- ★ 상대 몸통(Torso / UpperTorso) 대상
         local tTorso = tChar:FindFirstChild("UpperTorso") or tChar:FindFirstChild("Torso")
         local tHum   = tChar:FindFirstChildOfClass("Humanoid")
         local myChar = plr.Character
@@ -150,31 +158,35 @@ local function startFastFiring()
         if not tTorso or not tHum or tHum.Health <= 0 or not myHRP then return end
 
         if patternState == 1 then
-            accum = accum + dt * 350
-            while accum >= 1 and setOwnerDone < 7 do
+            accum = accum + dt * SETOWNER_RATE
+            local iter = 0
+            while accum >= 1 and setOwnerDone < SETOWNER_COUNT and iter < MAX_ITER_PER_FRAME do
                 accum = accum - 1
                 setOwnerDone = setOwnerDone + 1
+                iter = iter + 1
                 pcall(function()
                     rs.GrabEvents.SetNetworkOwner:FireServer(
                         tTorso, CFrame.lookAt(myHRP.Position, tTorso.Position))
                 end)
             end
-            if setOwnerDone >= 7 then
+            if setOwnerDone >= SETOWNER_COUNT then
                 patternState = 2
                 setOwnerDone = 0
                 accum = 0
             end
         else
-            accum = accum + dt * 250
-            while accum >= 1 and destroyDone < 6 do
+            accum = accum + dt * DESTROY_RATE
+            local iter = 0
+            while accum >= 1 and destroyDone < DESTROY_COUNT and iter < MAX_ITER_PER_FRAME do
                 accum = accum - 1
                 destroyDone = destroyDone + 1
+                iter = iter + 1
                 pcall(function()
                     rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                     rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                 end)
             end
-            if destroyDone >= 6 then
+            if destroyDone >= DESTROY_COUNT then
                 patternState = 1
                 destroyDone = 0
                 accum = 0
@@ -186,7 +198,6 @@ end
 local function startKickLoop()
     kickLoopRunning = true
 
-    -- ★ 고속 발사 시작
     if fastFireConn then fastFireConn:Disconnect() end
     fastFireConn = startFastFiring()
 
@@ -207,7 +218,6 @@ local function startKickLoop()
             
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             
-            -- ★ FETCH: 거리가 30 이상이면 자신을 대상 쪽으로 텔레포트
             if dist > 30 then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
@@ -219,10 +229,8 @@ local function startKickLoop()
                 continue
             end
             
-            -- ★ 고정 위치: 내 머리 바로 위 20스터드 (x=0, y=20)
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
             
-            -- ★ AlignPosition / AlignOrientation (고정력 유지)
             if not tHRP:FindFirstChild("KickAlign") then
                 for _, v in pairs(tHRP:GetChildren()) do
                     if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
@@ -253,23 +261,20 @@ local function startKickLoop()
                 alignRot.Parent = tHRP
             end
             
-            -- 위치 갱신
             local align = tHRP:FindFirstChild("KickAlign")
             if align and align.Attachment1 then
                 align.Attachment1.WorldPosition = targetPos
             end
             
-            -- 회전 고정
             local rot = tHRP:FindFirstChild("KickRot")
             if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
             
-            -- 물리 제거
             tHRP.AssemblyLinearVelocity = Vector3.zero
             tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            task.wait(0.015)  -- 66Hz 위치/물리 갱신
+            task.wait(0.015)
         end
     end)
 end
@@ -277,13 +282,11 @@ end
 local function stopKickLoop()
     kickLoopRunning = false
 
-    -- ★ 고속 발사 중단
     if fastFireConn then
         fastFireConn:Disconnect()
         fastFireConn = nil
     end
 
-    -- 정리
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
         if tHRP then
@@ -297,7 +300,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner×7:Destroy×6 / 350·250Hz / Torso)",
+    Name = "블롭맨 오너 킥 (SetOwner×7@500Hz : Destroy×6@250Hz / Torso)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -477,4 +480,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "7:6 패턴 / 350·250Hz / Torso 대상 최적화 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 500Hz / Destroy 250Hz / 7:6 패턴 적용 완료", Duration = 3})
