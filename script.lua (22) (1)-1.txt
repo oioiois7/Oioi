@@ -21,10 +21,10 @@ local rs = ReplicatedStorage
 --=============================================
 local KICK_RANGE = 27
 -- ★★ SetOwner 7 : DestroyLine 4 (순환 11)
--- 60fps 기준: 12 × 60 = 720발/초
--- SetOwner ≈ 458Hz, DestroyLine ≈ 262Hz
--- 30fps 기준: 12 × 30 = 360발/초, SetOwner ≈ 229Hz
-local FIRE_PER_FRAME = 12
+-- 60fps 기준: 10 × 60 = 600발/초
+-- SetOwner ≈ 382Hz, DestroyLine ≈ 218Hz
+-- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 191Hz
+local FIRE_PER_FRAME = 10
 local FIRE_CYCLE = 11      -- 7 + 4
 local SETOWNER_COUNT = 7   -- 앞 7번 SetOwner
 
@@ -466,4 +466,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 7:4 / FIRE_PER_FRAME = 12 (SetOwner ≈ 458Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 7:4 / FIRE_PER_FRAME = 10 (SetOwner ≈ 382Hz @60fps)", Duration = 3})
