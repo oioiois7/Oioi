@@ -29,10 +29,10 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (66Hz 번갈아)
+-- [GRAB 탭] - F키 킥 그랩 (SetOwner로 y+20 리프트)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (속도/고정력 최상) ===")
+GrabTab:CreateSection("=== 킥 그랩 (y+20 리프트) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -54,23 +54,31 @@ local function startFKeyAttack(targetPlayer)
         local tgtHum = tgtChar and tgtChar:FindFirstChild("Humanoid")
         
         if not myRoot or not tgtRoot then return end
+        if tgtRoot.Name ~= "HumanoidRootPart" then return end
         
         tgtRoot.AssemblyLinearVelocity = Vector3.zero
-        if tgtHum then tgtHum.PlatformStand = true end
+        tgtRoot.AssemblyAngularVelocity = Vector3.zero
+        if tgtHum then 
+            tgtHum.PlatformStand = true 
+            tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
+        end
         
-        local camCF = camera.CFrame
-        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
+        -- ★ y+20 리프트 CFrame (내 머리 위 20스터드, 나를 바라봄)
+        local liftCF = CFrame.lookAt(myRoot.Position + Vector3.new(0, 20, 0), myRoot.Position)
+        
+        -- 클라이언트 측 시각적 강제 (소유권 있을 때만 적용됨)
+        pcall(function() tgtRoot.CFrame = liftCF end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
             fCounter = fCounter + 1
             if fCounter % 2 == 0 then
                 pcall(function()
-                    -- 몸통(tgtRoot) 자체 CFrame으로 정밀 호출
-                    rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, tgtRoot.CFrame)
+                    -- ★ SetOwner로 y+20 위치 강제 (상대 몸통 tgtRoot 정밀)
+                    rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, liftCF)
                 end)
             else
                 pcall(function()
-                    -- 몸통(tgtRoot)만 인자로
+                    -- 상대 몸통만 인자로
                     rs.GrabEvents.DestroyGrabLine:FireServer(tgtRoot)
                 end)
             end
@@ -79,7 +87,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩",
+    Name = "F키 조준 킥 그랩 (y+20 리프트)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -98,8 +106,8 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- BodyPosition 제거 / SetOwner 12 : DestroyGrabLine 10 (720Hz : 600Hz)
--- 모든 원격 호출은 상대 몸통(tHRP = HumanoidRootPart)에 정밀 호출
+-- SetOwner로 y+20 리프트 / SetOwner 12 : DestroyLine 10 (720Hz : 600Hz)
+-- 모든 원격 호출은 상대 몸통(tHRP = HumanoidRootPart) 정밀 타겟
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -141,7 +149,7 @@ local function startKickLoop()
             local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
             local tHum   = tChar and tChar:FindFirstChild("Humanoid")
 
-            -- ★ 몸통(tHRP) 정밀 검증: 존재 + 살아있는 상태 + HumanoidRootPart만 인정
+            -- ★ 몸통(tHRP) 정밀 검증
             if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
                 task.wait(0.015)
                 continue
@@ -161,19 +169,19 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ 물리 제거 (플랫폼스탠드 + Physics 상태) — BodyPosition 없이 속도만 0으로
+            -- ★ 물리 제거 (속도만 0으로, BodyPosition 없음)
             tHRP.AssemblyLinearVelocity  = Vector3.zero
             tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-            -- ★ 몸통 CFrame 스냅샷 (매 프레임 갱신된 실제 몸통 위치)
-            local tHRPCF = tHRP.CFrame
+            -- ★ y+20 리프트 CFrame (내 머리 위 20스터드, 나를 바라봄)
+            local liftCF = CFrame.lookAt(myHRP.Position + Vector3.new(0, 20, 0), myHRP.Position)
 
-            -- ★ SetNetworkOwner 12회 버스트 (상대 몸통 tHRP 정밀 호출, ~720Hz @60fps)
+            -- ★ SetNetworkOwner 12회 버스트 → 서버 grab으로 상대를 y+20에 강제 고정 (~720Hz @60fps)
             for i = 1, 12 do
                 pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, tHRPCF)
+                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, liftCF)
                 end)
             end
             task.wait()
@@ -191,8 +199,8 @@ end
 
 local function stopKickLoop()
     kickLoopRunning = false
-    -- BodyPosition을 생성하지 않으므로 별도 정리 불필요.
-    -- (혹시 남아있을 수 있는 이전 버전의 잔여물만 정리)
+    -- BodyPosition 미사용이므로 별도 정리 불필요.
+    -- 이전 버전 잔여물만 정리
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
         if tHRP then
@@ -203,7 +211,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz · 몸통 정밀)",
+    Name = "블롭맨 오너 킥 (SetOwner y+20 리프트 · SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -383,4 +391,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "BodyPosition 제거 · 몸통 정밀 타겟 · SetOwner 12 : DestroyLine 10", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner로 상대 y+20 리프트 · Grab & Kick 모두 적용 · 720Hz : 600Hz", Duration = 3})
