@@ -17,24 +17,31 @@ local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
 --=============================================
--- [글로벌 설정]  ★ 옵션 A 적용
+-- [글로벌 설정] ★ 옵션 A + CreateLine 복원
 -- 540Hz (9발 × 60fps) / SO:DL = 6:3 / 매 프레임 SO 종료
+-- DL 페이즈: CreateLine + DestroyLine (그랩 라인 생성 후 파괴)
+-- SO 페이즈: SetNetworkOwner
 --=============================================
 local KICK_RANGE = 27
 
-local FIRE_PER_FRAME = 9      -- ★ 9발/프레임 → 540Hz
-local FIRE_CYCLE     = 9      -- ★ 사이클 9 (6 SO + 3 DL)
--- DL_COUNT 삭제 (phase % 3 == 1 로 판정)
+local FIRE_PER_FRAME = 9      -- 9발 × 60fps = 540Hz
+local FIRE_CYCLE     = 9      -- 6 SO + 3 DL
+
+-- ★ 디버그: true 로 바꾸면 DL 호출이 콘솔에 찍힘
+local DEBUG_PRINT = false
 
 --=============================================
--- [핫패스 캐싱]  ★ CreateLine 제거
+-- [핫패스 캐싱] ★ CreateLine / EMPTY_CF 복원
 --=============================================
-local GrabEvents = rs:WaitForChild("GrabEvents")
+local GrabEvents  = rs:WaitForChild("GrabEvents")
 local SetNetOwner = GrabEvents:WaitForChild("SetNetworkOwner")
+local CreateLine  = GrabEvents:WaitForChild("CreateGrabLine")
 local DestroyLine = GrabEvents:WaitForChild("DestroyGrabLine")
 
 local SetNetOwner_Fire = SetNetOwner.FireServer
+local CreateLine_Fire  = CreateLine.FireServer
 local DestroyLine_Fire = DestroyLine.FireServer
+local EMPTY_CF         = CFrame.new()
 
 --=============================================
 -- [UI 생성]
@@ -108,16 +115,18 @@ local function startFKeyAttack(targetPlayer)
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
             local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
             
-            -- ★ 옵션 A: DL,SO,SO 반복 / 매 프레임 phase 9(SO) 종료
+            -- ★ 옵션 A + CreateLine 복원: DL페이즈 = CreateLine+DestroyLine / SO페이즈 = SetOwner
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
                 local phase = ((fCounter - 1) % FIRE_CYCLE) + 1
                 
                 if phase % 3 == 1 then
-                    -- phase 1, 4, 7 → DestroyLine (사이클당 3회)
+                    -- phase 1, 4, 7 → DestroyLine 페이즈
+                    pcall(CreateLine_Fire,  CreateLine,  tTorso, EMPTY_CF)
                     pcall(DestroyLine_Fire, DestroyLine, tTorso)
+                    if DEBUG_PRINT then print("[F-DL]", tTorso.Name, fCounter) end
                 else
-                    -- phase 2,3,5,6,8,9 → SetOwner (사이클당 6회)
+                    -- phase 2,3,5,6,8,9 → SetOwner 페이즈
                     pcall(SetNetOwner_Fire, SetNetOwner, tTorso, aimCF)
                 end
             end
@@ -257,7 +266,6 @@ local function startKickLoop()
                     rot.Parent = tHRP
                 end
                 
-                -- ★ LinearVelocity: 중력 카운터 (떨어짐 방지 안전망)
                 local lv = tHRP:FindFirstChild("KickVel")
                 if not lv then
                     lv = Instance.new("LinearVelocity")
@@ -288,7 +296,7 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
                 
                 ---------------------------------------------------------
-                -- ★ 옵션 A: DL,SO,SO 반복 / 매 프레임 phase 9(SO) 종료
+                -- ★ 옵션 A + CreateLine 복원
                 ---------------------------------------------------------
                 local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
                 
@@ -297,10 +305,12 @@ local function startKickLoop()
                     local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1
                     
                     if phase % 3 == 1 then
-                        -- phase 1, 4, 7 → DestroyLine
+                        -- phase 1, 4, 7 → DestroyLine 페이즈
+                        pcall(CreateLine_Fire,  CreateLine,  tTorso, EMPTY_CF)
                         pcall(DestroyLine_Fire, DestroyLine, tTorso)
+                        if DEBUG_PRINT then print("[K-DL]", tTorso.Name, kickCounter) end
                     else
-                        -- phase 2,3,5,6,8,9 → SetOwner
+                        -- phase 2,3,5,6,8,9 → SetOwner 페이즈
                         pcall(SetNetOwner_Fire, SetNetOwner, tTorso, aimCF)
                     end
                 end
