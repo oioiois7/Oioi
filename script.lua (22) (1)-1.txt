@@ -96,7 +96,7 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- BodyPosition 고정 + SetOwner 6 : DestroyGrabLine 5 (350Hz : 250Hz)
+-- BodyPosition 고정 + SetOwner 12 : DestroyGrabLine 10 (720Hz : 600Hz)
 -- CreateGrabLine 미사용 / 모든 원격 호출은 상대 몸통(tHRP)에 호출
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
@@ -184,8 +184,8 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-            -- ★ SetNetworkOwner 6회 버스트 (상대 몸통, 350Hz 목표)
-            for i = 1, 6 do
+            -- ★ SetNetworkOwner 12회 버스트 (상대 몸통, ~720Hz @60fps)
+            for i = 1, 12 do
                 pcall(function()
                     rs.GrabEvents.SetNetworkOwner:FireServer(
                         tHRP,
@@ -193,16 +193,15 @@ local function startKickLoop()
                     )
                 end)
             end
-            task.wait(6 / 350)   -- ≈ 0.0171초
+            task.wait()   -- 1프레임 양보
 
-            -- ★ DestroyGrabLine 5회 버스트 (상대 몸통, 250Hz 목표)
-            --    ※ CreateGrabLine 제거
-            for i = 1, 5 do
+            -- ★ DestroyGrabLine 10회 버스트 (상대 몸통, ~600Hz @60fps)
+            for i = 1, 10 do
                 pcall(function()
                     rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
                 end)
             end
-            task.wait(5 / 250)   -- = 0.02초
+            task.wait()   -- 1프레임 양보
         end
     end)
 end
@@ -223,7 +222,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 6 : DestroyLine 5 / 350Hz : 250Hz)",
+    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -403,4 +402,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 6 : DestroyLine 5 / 350Hz : 250Hz · BodyPosition 고정 · CreateLine 제거", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz · BodyPosition 고정 · 초고속", Duration = 3})
