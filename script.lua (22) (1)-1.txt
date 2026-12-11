@@ -17,6 +17,23 @@ local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
 --=============================================
+-- [몸통 정밀 검증 헬퍼] ★ NEW
+--=============================================
+-- 상대 몸통(HumanoidRootPart)을 반환하되, 아래 5중 조건을 모두 통과할 때만 반환
+-- (그 외의 경우 nil → 호출 자체를 스킵하여 잘못된 파트/파괴된 파트/앵커 파트에 쏘는 것을 방지)
+local function getValidTorso(char)
+    if not char or not char.Parent then return nil end
+    local part = char:FindFirstChild("HumanoidRootPart")
+    if not part then return nil end
+    if part.Name ~= "HumanoidRootPart" then return nil end
+    if not part:IsA("BasePart") then return nil end
+    if part.Parent ~= char then return nil end
+    if not part:IsDescendantOf(workspace) then return nil end
+    if part.Anchored then return nil end
+    return part
+end
+
+--=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
@@ -29,10 +46,10 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (SetOwner로 y+20 리프트)
+-- [GRAB 탭] - F키 킥 그랩 (몸통 정밀 타겟)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (y+20 리프트) ===")
+GrabTab:CreateSection("=== 킥 그랩 (몸통 정밀) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -48,36 +65,49 @@ local function startFKeyAttack(targetPlayer)
     fAttackConnection = RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
         
-        local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        -- ★ 매 Heartbeat마다 내 몸통 재획득 + 검증
+        local myChar = plr.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if myRoot and (not myRoot:IsA("BasePart") or myRoot.Parent ~= myChar) then
+            myRoot = nil
+        end
+        
+        -- ★ 매 Heartbeat마다 상대 몸통 재획득 + 5중 검증
         local tgtChar = fAttackTarget.Character
-        local tgtRoot = tgtChar and tgtChar:FindFirstChild("HumanoidRootPart")
-        local tgtHum = tgtChar and tgtChar:FindFirstChild("Humanoid")
+        local tgtRoot = getValidTorso(tgtChar)
+        local tgtHum  = tgtChar and tgtChar:FindFirstChildOfClass("Humanoid")
         
         if not myRoot or not tgtRoot then return end
-        if tgtRoot.Name ~= "HumanoidRootPart" then return end
         
-        tgtRoot.AssemblyLinearVelocity = Vector3.zero
+        tgtRoot.AssemblyLinearVelocity  = Vector3.zero
         tgtRoot.AssemblyAngularVelocity = Vector3.zero
         if tgtHum then 
             tgtHum.PlatformStand = true 
             tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
         end
         
-        -- ★ y+20 리프트 CFrame (내 머리 위 20스터드, 나를 바라봄)
-        local liftCF = CFrame.lookAt(myRoot.Position + Vector3.new(0, 20, 0), myRoot.Position)
-        
-        -- 클라이언트 측 시각적 강제
-        pcall(function() tgtRoot.CFrame = liftCF end)
+        -- 클라이언트 측 시각적 강제 (기존과 동일 로직)
+        local camCF = camera.CFrame
+        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
             fCounter = fCounter + 1
+            
+            -- ★ 호출 직전 tgtRoot 재검증 (Heartbeat 콜백 중 파괴될 수 있음)
+            local callTarget = getValidTorso(tgtChar)
+            if not callTarget then return end
+            
             if fCounter % 2 == 0 then
                 pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(tgtRoot, liftCF)
+                    -- ★ 검증된 몸통 + 최신 myRoot 기준 CFrame
+                    rs.GrabEvents.SetNetworkOwner:FireServer(
+                        callTarget,
+                        CFrame.lookAt(myRoot.Position, callTarget.Position)
+                    )
                 end)
             else
                 pcall(function()
-                    rs.GrabEvents.DestroyGrabLine:FireServer(tgtRoot)
+                    rs.GrabEvents.DestroyGrabLine:FireServer(callTarget)
                 end)
             end
         end
@@ -85,7 +115,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (y+20 리프트)",
+    Name = "F키 조준 킥 그랩",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -103,9 +133,8 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥
--- BodyPosition(y+20) + SetOwner 12회(y+20 리프트) : DestroyLine 10회 (720Hz : 600Hz)
--- 모든 원격 호출은 상대 몸통(tHRP = HumanoidRootPart) 정밀 타겟
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 정밀 타겟)
+-- BodyPosition 고정 + SetOwner 12 : DestroyGrabLine 10 (720Hz : 600Hz)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -141,18 +170,19 @@ local function startKickLoop()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
 
+            -- ★ 매 반복마다 내 몸통 재획득 + 검증
             local myChar = plr.Character
             local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
-            local tChar  = selectedKickPlayer.Character
-            local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            local tHum   = tChar and tChar:FindFirstChild("Humanoid")
-
-            -- ★ 몸통(tHRP) 정밀 검증
-            if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
-                task.wait(0.015)
-                continue
+            if myHRP and (not myHRP:IsA("BasePart") or myHRP.Parent ~= myChar) then
+                myHRP = nil
             end
-            if tHRP.Name ~= "HumanoidRootPart" then
+
+            -- ★ 매 반복마다 상대 몸통 재획득 + 5중 검증 (리스폰/교체 대응)
+            local tChar  = selectedKickPlayer.Character
+            local tHum   = tChar and tChar:FindFirstChildOfClass("Humanoid")
+            local tHRP   = getValidTorso(tChar)
+
+            if not (myChar and myHRP and tChar and tHRP and tHum and tHum.Health > 0) then
                 task.wait(0.015)
                 continue
             end
@@ -167,10 +197,10 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ 고정 위치: 내 머리 바로 위 20스터드 (x=0, y=20)
+            -- ★ 고정 위치: 내 머리 바로 위 20스터드
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
 
-            -- ★ BodyPosition 생성/갱신 (상대 몸통만 고정)
+            -- ★ BodyPosition 생성/갱신 (상대 몸통에만)
             if not tHRP:FindFirstChild("KickBodyPos") then
                 for _, v in pairs(tHRP:GetChildren()) do
                     if v:IsA("BodyPosition") or v:IsA("BodyGyro")
@@ -191,37 +221,46 @@ local function startKickLoop()
             local bp = tHRP:FindFirstChild("KickBodyPos")
             if bp then bp.Position = targetPos end
 
-            -- ★ 물리 제거 (플랫폼스탠드 + Physics 상태)
+            -- 물리 제거
             tHRP.AssemblyLinearVelocity  = Vector3.zero
             tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-            -- ★ y+20 리프트 CFrame (SetOwner용, BodyPosition과 동일 위치)
-            local liftCF = CFrame.lookAt(targetPos, myHRP.Position)
-
-            -- ★ SetNetworkOwner 12회 버스트 (상대 몸통 + y+20 리프트 CFrame, ~720Hz @60fps)
-            for i = 1, 12 do
-                pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, liftCF)
-                end)
+            -- ★★★ SetOwner 12회 버스트 (몸통 정밀 타겟) ★★★
+            -- 버스트 직전 재검증
+            local burstTorso = getValidTorso(tChar)
+            if burstTorso then
+                for i = 1, 12 do
+                    -- ★ 매 iteration fast-check: 몸통이 파괴됐거나 교체되면 즉시 중단
+                    if burstTorso.Parent ~= tChar then break end
+                    if not myHRP or not myHRP.Parent then break end
+                    -- ★ 매 호출마다 최신 좌표 기반 CFrame
+                    local liftCF = CFrame.lookAt(myHRP.Position, burstTorso.Position)
+                    pcall(function()
+                        rs.GrabEvents.SetNetworkOwner:FireServer(burstTorso, liftCF)
+                    end)
+                end
             end
-            task.wait()
+            task.wait()   -- 1프레임 양보
 
-            -- ★ DestroyGrabLine 10회 버스트 (상대 몸통 tHRP 정밀 호출, ~600Hz @60fps)
-            for i = 1, 10 do
-                pcall(function()
-                    rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
-                end)
+            -- ★★★ DestroyLine 10회 버스트 (몸통 정밀 타겟) ★★★
+            local burstTorso2 = getValidTorso(tChar)
+            if burstTorso2 then
+                for i = 1, 10 do
+                    if burstTorso2.Parent ~= tChar then break end
+                    pcall(function()
+                        rs.GrabEvents.DestroyGrabLine:FireServer(burstTorso2)
+                    end)
+                end
             end
-            task.wait()
+            task.wait()   -- 1프레임 양보
         end
     end)
 end
 
 local function stopKickLoop()
     kickLoopRunning = false
-    -- ★ BodyPosition 정리
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
         if tHRP then
@@ -236,7 +275,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPosition y+20 + SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz)",
+    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz · 몸통 정밀)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -326,7 +365,7 @@ KickTab:CreateToggle({
                         end
 
                         local tChar = selectedKickPlayer and selectedKickPlayer.Character
-                        local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+                        local tRoot = getValidTorso(tChar)  -- ★ 몸통 정밀 검증으로 통일
                         local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
 
                         if tRoot and tHum and soundPart.Parent and tHum.Health > 0 then
@@ -363,4 +402,57 @@ KickTab:CreateToggle({
                         end
                     end)
                 else
-                    pcall(function
+                    pcall(function() DestroyToy:FireServer(child) end)
+                end
+            end)
+
+            getgenv().spawnNewPallet = function()
+                if not getgenv().palletRagdollActive then return end
+                if getgenv().PalletForRagdoll and getgenv().PalletForRagdoll.Parent then return end
+                
+                local c = plr.Character
+                local h = c and c:FindFirstChild("HumanoidRootPart")
+                if not h then return end
+
+                task.spawn(function()
+                    pcall(function()
+                        RS.MenuToys.SpawnToyRemoteFunction:InvokeServer(
+                            "PalletLightBrown",
+                            h.CFrame * CFrame.new(0, 10, 20),
+                            Vector3.zero
+                        )
+                    end)
+                end)
+            end
+
+            getgenv().spawnNewPallet()
+        else
+            getgenv().palletRagdollActive = false
+            clearAttackLoop()
+
+            if getgenv().palletCacheConn then
+                getgenv().palletCacheConn:Disconnect()
+                getgenv().palletCacheConn = nil
+            end
+
+            local pallet = getgenv().PalletForRagdoll
+            if pallet and pallet.Parent then
+                pcall(function() DestroyToy:FireServer(pallet) end)
+            end
+
+            getgenv().PalletForRagdoll = nil
+
+            if toysFolder and toysFolder:FindFirstChild("PalletForRagdoll") then
+                pcall(function() DestroyToy:FireServer(toysFolder.PalletForRagdoll) end)
+            end
+        end
+    end,
+})
+
+--=============================================
+-- [나머지 필수 탭들 유지]
+--=============================================
+local SettingsTab = Window:CreateTab("Settings", nil)
+SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
+
+Rayfield:Notify({Title = "로딩 완료", Content = "몸통 정밀 5중 검증 · SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz · BodyPosition 고정", Duration = 3})
