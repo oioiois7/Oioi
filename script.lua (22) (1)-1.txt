@@ -126,8 +126,8 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (6 ↔ 5 번갈아 · 프레임당 4사이클)
--- BodyPosition 고정 + SetOwner/DestroyLine 번갈아 (≈1440Hz : ≈1200Hz @60fps)
+-- [KICK 탭] - 블롭맨 오너 킥
+-- SetOwner 6 ↔ DestroyLine 5 (프레임당 1사이클 · ≈360Hz : ≈300Hz @60fps)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -214,28 +214,25 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-            -- ★★★ SetOwner 6회 ↔ DestroyLine 5회 번갈아 (프레임당 4사이클) ★★★
-            -- 총 24 SetOwner + 20 DestroyLine / 프레임
-            -- ≈ 1440Hz SetOwner : 1200Hz DestroyLine (@60fps)
+            -- ★★★ SetOwner 6 ↔ DestroyLine 5 (프레임당 1사이클) ★★★
+            -- ≈ 360Hz SetOwner : 300Hz DestroyLine (@60fps)
             local burstTorso = getValidTorso(tChar)
             if burstTorso then
-                for cycle = 1, 4 do
-                    -- ★ SetOwner 6회
-                    for i = 1, 6 do
-                        if burstTorso.Parent ~= tChar then break end
-                        if not myHRP or not myHRP.Parent then break end
-                        local liftCF = CFrame.lookAt(myHRP.Position, burstTorso.Position)
-                        pcall(function()
-                            rs.GrabEvents.SetNetworkOwner:FireServer(burstTorso, liftCF)
-                        end)
-                    end
-                    -- ★ DestroyLine 5회
-                    for i = 1, 5 do
-                        if burstTorso.Parent ~= tChar then break end
-                        pcall(function()
-                            rs.GrabEvents.DestroyGrabLine:FireServer(burstTorso)
-                        end)
-                    end
+                -- SetOwner 6회
+                for i = 1, 6 do
+                    if burstTorso.Parent ~= tChar then break end
+                    if not myHRP or not myHRP.Parent then break end
+                    local liftCF = CFrame.lookAt(myHRP.Position, burstTorso.Position)
+                    pcall(function()
+                        rs.GrabEvents.SetNetworkOwner:FireServer(burstTorso, liftCF)
+                    end)
+                end
+                -- DestroyLine 5회
+                for i = 1, 5 do
+                    if burstTorso.Parent ~= tChar then break end
+                    pcall(function()
+                        rs.GrabEvents.DestroyGrabLine:FireServer(burstTorso)
+                    end)
                 end
             end
             task.wait()
@@ -259,7 +256,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 6 ↔ DestroyLine 5 · ≈1440Hz : ≈1200Hz)",
+    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 6 ↔ DestroyLine 5 · ≈360Hz : ≈300Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -439,4 +436,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 6 ↔ DestroyLine 5 번갈아 (≈1440Hz : ≈1200Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 6 ↔ DestroyLine 5 (프레임당 1사이클 · ≈360Hz : ≈300Hz)", Duration = 3})
