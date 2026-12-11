@@ -17,25 +17,22 @@ local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
 --=============================================
--- [몸통 정밀 검증 헬퍼]
+-- [글로벌 설정]
 --=============================================
-local function getValidTorso(char)
-    if not char or not char.Parent then return nil end
-    local part = char:FindFirstChild("HumanoidRootPart")
-    if not part then return nil end
-    if part.Name ~= "HumanoidRootPart" then return nil end
-    if not part:IsA("BasePart") then return nil end
-    if part.Parent ~= char then return nil end
-    if not part:IsDescendantOf(workspace) then return nil end
-    if part.Anchored then return nil end
-    return part
-end
+local KICK_RANGE = 27
+-- ★★ SetOwner 6 : DestroyLine 2 (순환 8)
+-- 60fps 기준: 10 × 60 = 600발/초 (총 속도 유지)
+-- SetOwner ≈ 450Hz, DestroyLine ≈ 150Hz
+-- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 225Hz
+local FIRE_PER_FRAME = 10
+local FIRE_CYCLE = 8       -- 6 + 2
+local SETOWNER_COUNT = 6   -- 앞 6번 SetOwner
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Fixed)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 6:2)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -44,10 +41,24 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (몸통 정밀 타겟)
+-- [헬퍼: Torso 정확 조회]
+--=============================================
+local function getTorso(character)
+    if not character or not character.Parent then return nil end
+    local torso = character:FindFirstChild("Torso")
+    if torso and torso:IsA("BasePart") then return torso end
+    local upper = character:FindFirstChild("UpperTorso")
+    if upper and upper:IsA("BasePart") then return upper end
+    local hrp = character:FindFirstChild("HumanoidRootPart")
+    if hrp and hrp:IsA("BasePart") then return hrp end
+    return nil
+end
+
+--=============================================
+-- [GRAB 탭] - F키 킥 그랩 (Torso 6:2)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (몸통 정밀) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 6:2 / SetOwner 우세) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -60,78 +71,82 @@ local function startFKeyAttack(targetPlayer)
     fAttackTarget = targetPlayer
     fCounter = 0
     
-    fAttackConnection = RunService.Heartbeat:Connect(function()
+    if fAttackConnection then fAttackConnection:Disconnect() end
+    
+    fAttackConnection = RunService.Heartbeat:Connect(function(dt)
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
         
         local myChar = plr.Character
         local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-        if myRoot and (not myRoot:IsA("BasePart") or myRoot.Parent ~= myChar) then
-            myRoot = nil
-        end
+        if not myRoot then return end
         
         local tgtChar = fAttackTarget.Character
-        local tgtRoot = getValidTorso(tgtChar)
-        local tgtHum  = tgtChar and tgtChar:FindFirstChildOfClass("Humanoid")
+        if not tgtChar or not tgtChar.Parent then return end
         
-        if not myRoot or not tgtRoot then return end
+        local tgtRoot = tgtChar:FindFirstChild("HumanoidRootPart")
+        local tgtHum  = tgtChar:FindFirstChild("Humanoid")
+        local tTorso  = getTorso(tgtChar)
         
-        tgtRoot.AssemblyLinearVelocity  = Vector3.zero
-        tgtRoot.AssemblyAngularVelocity = Vector3.zero
-        if tgtHum then 
-            tgtHum.PlatformStand = true 
-            tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
-        end
+        if not tgtRoot or not tTorso then return end
+        if tTorso.Parent ~= tgtChar then return end
+        if tgtHum and tgtHum.Health <= 0 then return end
+        
+        tgtRoot.AssemblyLinearVelocity = Vector3.zero
+        if tgtHum then tgtHum.PlatformStand = true end
         
         local camCF = camera.CFrame
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
-        if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
-            fCounter = fCounter + 1
-            
-            local callTarget = getValidTorso(tgtChar)
-            if not callTarget then return end
-            
-            if fCounter % 2 == 0 then
-                pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(
-                        callTarget,
-                        CFrame.lookAt(myRoot.Position, callTarget.Position)
-                    )
-                end)
-            else
-                pcall(function()
-                    rs.GrabEvents.DestroyGrabLine:FireServer(callTarget)
-                end)
+        if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
+            -- ★ 6:2 비율 (순환 8)
+            for _ = 1, FIRE_PER_FRAME do
+                fCounter = fCounter + 1
+                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
+                local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
+                
+                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner (6번)
+                    pcall(function()
+                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
+                    end)
+                else   -- 7~8: DestroyLine (2번)
+                    pcall(function()
+                        rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
+                    end)
+                end
             end
         end
     end)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩",
+    Name = "F키 조준 킥 그랩 (Torso 6:2)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
         if getgenv().FKeyAttackActive then 
             getgenv().FKeyAttackActive = false
+            fAttackTarget = nil
             if fAttackConnection then fAttackConnection:Disconnect() end
             return 
         end
         local target = nil 
         for _, p in pairs(Players:GetPlayers()) do 
-            if p ~= plr and p.Character then target = p break end 
+            if p ~= plr and p.Character then 
+                target = p 
+                break 
+            end 
         end
         if target then startFKeyAttack(target) end
     end
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥
--- SetOwner 6 ↔ DestroyLine 5 (프레임당 1사이클 · ≈360Hz : ≈300Hz @60fps)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 6:2)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
 local kickLoopRunning = false
+local kickCounter = 0
 
 KickTab:CreateInput({
     Name = "Add Target (타겟 닉네임 입력)",
@@ -159,82 +174,116 @@ KickTab:CreateInput({
 
 local function startKickLoop()
     kickLoopRunning = true
+    kickCounter = 0
+    
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
-
+            
             local myChar = plr.Character
             local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
-            if myHRP and (not myHRP:IsA("BasePart") or myHRP.Parent ~= myChar) then
-                myHRP = nil
-            end
-
             local tChar  = selectedKickPlayer.Character
-            local tHum   = tChar and tChar:FindFirstChildOfClass("Humanoid")
-            local tHRP   = getValidTorso(tChar)
-
-            if not (myChar and myHRP and tChar and tHRP and tHum and tHum.Health > 0) then
-                task.wait(0.015)
+            if not (myChar and myHRP and tChar and tChar.Parent) then
+                task.wait(0.01)
                 continue
             end
-
+            
+            local tHRP   = tChar:FindFirstChild("HumanoidRootPart")
+            local tHum   = tChar:FindFirstChild("Humanoid")
+            local tTorso = getTorso(tChar)
+            
+            if not (tHRP and tHum and tHum.Health > 0 and tTorso) then
+                task.wait(0.01)
+                continue
+            end
+            if tTorso.Parent ~= tChar then
+                task.wait(0.01)
+                continue
+            end
+            
             local dist = (tHRP.Position - myHRP.Position).Magnitude
-            if dist > 30 then
+            
+            if dist > KICK_RANGE then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
-                task.wait(0.015)
-                continue
-            end
-
-            local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-
-            if not tHRP:FindFirstChild("KickBodyPos") then
-                for _, v in pairs(tHRP:GetChildren()) do
-                    if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                       or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                        v:Destroy()
+            else
+                local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+                
+                ---------------------------------------------------------
+                -- ★ 몸통(HRP)에만 AlignPosition + AlignOrientation
+                ---------------------------------------------------------
+                local att0 = tHRP:FindFirstChild("KickAtt0")
+                if not att0 then
+                    att0 = Instance.new("Attachment")
+                    att0.Name = "KickAtt0"
+                    att0.Parent = tHRP
+                end
+                
+                local align = tHRP:FindFirstChild("KickAlign")
+                if not align then
+                    for _, v in pairs(tHRP:GetChildren()) do
+                        if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                            if v.Name:match("^Kick") == nil then v:Destroy() end
+                        end
                     end
+                    align = Instance.new("AlignPosition")
+                    align.Name = "KickAlign"
+                    align.Mode = Enum.PositionAlignmentMode.OneAttachment
+                    align.Attachment0 = att0
+                    align.MaxForce = math.huge
+                    align.MaxVelocity = math.huge
+                    align.Responsiveness = 500
+                    align.RigidityEnabled = true
+                    align.Parent = tHRP
                 end
-
-                local bp = Instance.new("BodyPosition")
-                bp.Name     = "KickBodyPos"
-                bp.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-                bp.P        = 30000
-                bp.D        = 1500
-                bp.Position = targetPos
-                bp.Parent   = tHRP
+                
+                local rot = tHRP:FindFirstChild("KickRot")
+                if not rot then
+                    rot = Instance.new("AlignOrientation")
+                    rot.Name = "KickRot"
+                    rot.Mode = Enum.OrientationAlignmentMode.OneAttachment
+                    rot.Attachment0 = att0
+                    rot.MaxTorque = math.huge
+                    rot.Responsiveness = 500
+                    rot.RigidityEnabled = true
+                    rot.Parent = tHRP
+                end
+                
+                align.Position = targetPos
+                align.MaxForce = math.huge
+                align.MaxVelocity = math.huge
+                align.Responsiveness = 500
+                align.RigidityEnabled = true
+                
+                rot.CFrame = CFrame.Angles(0, 0, 0)
+                rot.MaxTorque = math.huge
+                rot.Responsiveness = 500
+                rot.RigidityEnabled = true
+                
+                tHRP.AssemblyLinearVelocity = Vector3.zero
+                tHRP.AssemblyAngularVelocity = Vector3.zero
+                tHum.PlatformStand = true
+                tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
-
-            local bp = tHRP:FindFirstChild("KickBodyPos")
-            if bp then bp.Position = targetPos end
-
-            tHRP.AssemblyLinearVelocity  = Vector3.zero
-            tHRP.AssemblyAngularVelocity = Vector3.zero
-            tHum.PlatformStand = true
-            tHum:ChangeState(Enum.HumanoidStateType.Physics)
-
-            -- ★★★ SetOwner 6 ↔ DestroyLine 5 (프레임당 1사이클) ★★★
-            -- ≈ 360Hz SetOwner : 300Hz DestroyLine (@60fps)
-            local burstTorso = getValidTorso(tChar)
-            if burstTorso then
-                -- SetOwner 6회
-                for i = 1, 6 do
-                    if burstTorso.Parent ~= tChar then break end
-                    if not myHRP or not myHRP.Parent then break end
-                    local liftCF = CFrame.lookAt(myHRP.Position, burstTorso.Position)
+            
+            -- ★ 6:2 비율 (순환 8)
+            for _ = 1, FIRE_PER_FRAME do
+                kickCounter = kickCounter + 1
+                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
+                local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
+                
+                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner (6번)
                     pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(burstTorso, liftCF)
+                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
+                    end)
+                else   -- 7~8: DestroyLine (2번)
+                    pcall(function()
+                        rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
                 end
-                -- DestroyLine 5회
-                for i = 1, 5 do
-                    if burstTorso.Parent ~= tChar then break end
-                    pcall(function()
-                        rs.GrabEvents.DestroyGrabLine:FireServer(burstTorso)
-                    end)
-                end
             end
+            
             task.wait()
         end
     end)
@@ -243,11 +292,11 @@ end
 local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
-        local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local tChar = selectedKickPlayer.Character
+        local tHRP = tChar:FindFirstChild("HumanoidRootPart")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
-                if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                   or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                if v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" then
                     v:Destroy()
                 end
             end
@@ -256,7 +305,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 6 ↔ DestroyLine 5 · ≈360Hz : ≈300Hz)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 6:2 / 27 텔포)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -271,169 +320,148 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [팔레트 레그돌 (Invis) - XOCU 완전 이식, Stepped 유지]
+-- [팔레트 레그돌 (50% Invis) - 위아래 강타]
 --=============================================
 KickTab:CreateToggle({
-    Name = "Pallet Ragdoll (Invis) - 위아래 강타",
+    Name = "Pallet Ragdoll (50% Invis) - 위아래 강타",
     Flag = "Ragdoll Target",
     Default = false,
     Callback = function(Value)
-        local RS = ReplicatedStorage
-        local RunService = game:GetService("RunService")
-        local DestroyToy = RS:WaitForChild("MenuToys"):WaitForChild("DestroyToy")
-        local SetNetOwner = RS:WaitForChild("GrabEvents"):WaitForChild("SetNetworkOwner")
-        local DestroyLine = RS:WaitForChild("GrabEvents"):WaitForChild("DestroyGrabLine")
-        local lpName = plr.Name
-        local toysFolder = workspace:WaitForChild(lpName .. "SpawnedInToys", 5)
+        local SpawnToy    = rs:WaitForChild("MenuToys"):WaitForChild("SpawnToyRemoteFunction")
+        local DestroyToy  = rs:WaitForChild("MenuToys"):WaitForChild("DestroyToy")
+        local SetNetOwner = rs:WaitForChild("GrabEvents"):WaitForChild("SetNetworkOwner")
+        local DestroyLine = rs:WaitForChild("GrabEvents"):WaitForChild("DestroyGrabLine")
 
-        local function clearAttackLoop()
-            if getgenv().ragdollSteppedConn then
-                getgenv().ragdollSteppedConn:Disconnect()
-                getgenv().ragdollSteppedConn = nil
+        local toysFolder = workspace:WaitForChild(plr.Name .. "SpawnedInToys", 5)
+
+        local function stopPalletRagdoll()
+            getgenv().palletRagdollActive = false
+            if getgenv().ragdollConn then
+                getgenv().ragdollConn:Disconnect()
+                getgenv().ragdollConn = nil
+            end
+            if toysFolder then
+                for _, v in ipairs(toysFolder:GetChildren()) do
+                    if v.Name == "PalletForRagdoll" or v.Name == "PalletLightBrown" then
+                        pcall(function() DestroyToy:FireServer(v) end)
+                    end
+                end
             end
         end
 
         if Value then
             if not selectedKickPlayer then
-                Rayfield:Notify({Title = "알림", Content = "Select target first (타겟을 먼저 입력해주세요)", Duration = 3})
+                Rayfield:Notify({Title = "알림", Content = "타겟을 먼저 입력해주세요", Duration = 3})
                 return
             end
-
-            getgenv().palletRagdollActive = true
-            getgenv().PalletForRagdoll = nil
-            
-            if getgenv().palletCacheConn then
-                getgenv().palletCacheConn:Disconnect()
-            end
-            clearAttackLoop()
-
             if not toysFolder then
-                Rayfield:Notify({Title = "오류", Content = "토이 폴더 없음 (캐릭터 재생성 후 시도)", Duration = 3})
+                Rayfield:Notify({Title = "오류", Content = "토이 폴더 없음", Duration = 3})
                 return
             end
 
-            getgenv().palletCacheConn = toysFolder.ChildAdded:Connect(function(child)
-                if not getgenv().palletRagdollActive then return end
-                if child.Name ~= "PalletLightBrown" and child.Name ~= "PalletForRagdoll" then return end
+            stopPalletRagdoll()
+            getgenv().palletRagdollActive = true
 
-                local soundPart = child:WaitForChild("SoundPart", 3)
-                if not soundPart then return end
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then
+                getgenv().palletRagdollActive = false
+                return
+            end
 
+            task.spawn(function()
                 pcall(function()
-                    SetNetOwner:FireServer(soundPart, soundPart.CFrame)
-                    DestroyLine:FireServer(soundPart)
+                    SpawnToy:InvokeServer("PalletLightBrown", hrp.CFrame * CFrame.new(0, 10, 20), Vector3.zero)
                 end)
-
-                local partOwner = soundPart:WaitForChild("PartOwner", 1)
-                if partOwner and partOwner.Value == lpName then
-                    for _, v in pairs(child:GetChildren()) do
-                        if v:IsA("BasePart") then
-                            v.CanCollide = false
-                            v.CanQuery = false
-                            v.Transparency = 1 
-                        end
-                    end
-
-                    child.Name = "PalletForRagdoll"
-                    getgenv().PalletForRagdoll = child
-
-                    local strikePhase = false
-
-                    getgenv().ragdollSteppedConn = RunService.Stepped:Connect(function()
-                        if not getgenv().palletRagdollActive or not child.Parent then 
-                            clearAttackLoop()
-                            return 
-                        end
-
-                        local tChar = selectedKickPlayer and selectedKickPlayer.Character
-                        local tRoot = getValidTorso(tChar)
-                        local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
-
-                        if tRoot and tHum and soundPart.Parent and tHum.Health > 0 then
-                            local ragdolledVal = tHum:FindFirstChild("Ragdolled")
-                            local isRagdolled = ragdolledVal and ragdolledVal.Value or false
-
-                            if not isRagdolled then
-                                strikePhase = not strikePhase
-                                if strikePhase then
-                                    soundPart.CFrame = tRoot.CFrame * CFrame.new(0, 2, 0)
-                                    soundPart.AssemblyLinearVelocity = Vector3.new(0, -9e5, 0)
-                                else
-                                    soundPart.CFrame = tRoot.CFrame * CFrame.new(0, -1, 0)
-                                    soundPart.AssemblyLinearVelocity = Vector3.new(0, 9e5, 0)
-                                end
-                            else
-                                soundPart.CFrame = CFrame.new(0, 9e9, 0)
-                                soundPart.AssemblyLinearVelocity = Vector3.zero
-                            end
-                        else
-                            soundPart.CFrame = CFrame.new(0, 9e9, 0)
-                            soundPart.AssemblyLinearVelocity = Vector3.zero
-                        end
-                    end)
-
-                    child.AncestryChanged:Connect(function()
-                        if not child.Parent then
-                            clearAttackLoop()
-                            getgenv().PalletForRagdoll = nil
-                            if getgenv().palletRagdollActive then
-                                task.wait(0.03)
-                                if getgenv().spawnNewPallet then getgenv().spawnNewPallet() end
-                            end
-                        end
-                    end)
-                else
-                    pcall(function() DestroyToy:FireServer(child) end)
-                end
             end)
 
-            getgenv().spawnNewPallet = function()
-                if not getgenv().palletRagdollActive then return end
-                if getgenv().PalletForRagdoll and getgenv().PalletForRagdoll.Parent then return end
-                
-                local c = plr.Character
-                local h = c and c:FindFirstChild("HumanoidRootPart")
-                if not h then return end
-
-                task.spawn(function()
-                    pcall(function()
-                        RS.MenuToys.SpawnToyRemoteFunction:InvokeServer(
-                            "PalletLightBrown",
-                            h.CFrame * CFrame.new(0, 10, 20),
-                            Vector3.zero
-                        )
-                    end)
-                end)
+            local pallet = toysFolder:WaitForChild("PalletLightBrown", 5)
+            if not pallet then
+                getgenv().palletRagdollActive = false
+                return
             end
 
-            getgenv().spawnNewPallet()
+            local soundPart = pallet:WaitForChild("SoundPart", 3)
+            if not soundPart then
+                getgenv().palletRagdollActive = false
+                return
+            end
+
+            pcall(function()
+                SetNetOwner:FireServer(soundPart, soundPart.CFrame)
+                DestroyLine:FireServer(soundPart)
+            end)
+
+            local function applyVisibility()
+                for _, v in ipairs(pallet:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        v.CanCollide = false
+                        v.CanQuery = false
+                        v.Transparency = 0.5
+                        v.LocalTransparencyModifier = 0
+                    elseif v:IsA("Decal") or v:IsA("Texture") then
+                        v.Transparency = 0
+                    end
+                end
+            end
+            applyVisibility()
+            pallet.Name = "PalletForRagdoll"
+
+            local strikePhase = false
+            getgenv().ragdollConn = RunService.Stepped:Connect(function()
+                if not getgenv().palletRagdollActive or not pallet.Parent then
+                    if getgenv().ragdollConn then
+                        getgenv().ragdollConn:Disconnect()
+                        getgenv().ragdollConn = nil
+                    end
+                    return
+                end
+
+                for _, v in ipairs(pallet:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        v.LocalTransparencyModifier = 0
+                        if v.Transparency ~= 0.5 then
+                            v.Transparency = 0.5
+                        end
+                    end
+                end
+
+                local tChar = selectedKickPlayer and selectedKickPlayer.Character
+                local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+                local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+
+                if tRoot and tHum and soundPart.Parent and tHum.Health > 0 then
+                    local ragdolledVal = tHum:FindFirstChild("Ragdolled")
+                    local isRagdolled = ragdolledVal and ragdolledVal.Value or false
+
+                    if not isRagdolled then
+                        strikePhase = not strikePhase
+                        if strikePhase then
+                            soundPart.CFrame = tRoot.CFrame * CFrame.new(0, 2, 0)
+                            soundPart.AssemblyLinearVelocity = Vector3.new(0, -9e5, 0)
+                        else
+                            soundPart.CFrame = tRoot.CFrame * CFrame.new(0, -1, 0)
+                            soundPart.AssemblyLinearVelocity = Vector3.new(0, 9e5, 0)
+                        end
+                    else
+                        soundPart.CFrame = CFrame.new(0, 9e9, 0)
+                        soundPart.AssemblyLinearVelocity = Vector3.zero
+                    end
+                else
+                    soundPart.CFrame = CFrame.new(0, 9e9, 0)
+                    soundPart.AssemblyLinearVelocity = Vector3.zero
+                end
+            end)
         else
-            getgenv().palletRagdollActive = false
-            clearAttackLoop()
-
-            if getgenv().palletCacheConn then
-                getgenv().palletCacheConn:Disconnect()
-                getgenv().palletCacheConn = nil
-            end
-
-            local pallet = getgenv().PalletForRagdoll
-            if pallet and pallet.Parent then
-                pcall(function() DestroyToy:FireServer(pallet) end)
-            end
-
-            getgenv().PalletForRagdoll = nil
-
-            if toysFolder and toysFolder:FindFirstChild("PalletForRagdoll") then
-                pcall(function() DestroyToy:FireServer(toysFolder.PalletForRagdoll) end)
-            end
+            stopPalletRagdoll()
         end
     end,
 })
 
 --=============================================
--- [나머지 필수 탭들 유지]
+-- [Settings 탭]
 --=============================================
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 6 ↔ DestroyLine 5 (프레임당 1사이클 · ≈360Hz : ≈300Hz)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 6:2 / FIRE_PER_FRAME = 10 (SetOwner ≈ 450Hz @60fps)", Duration = 3})
