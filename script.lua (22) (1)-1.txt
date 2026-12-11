@@ -20,19 +20,19 @@ local rs = ReplicatedStorage
 -- [글로벌 설정]
 --=============================================
 local KICK_RANGE = 27
--- ★★ SetOwner 7 : DestroyLine 4 (순환 11)
--- 60fps 기준: 10 × 60 = 600발/초
--- SetOwner ≈ 382Hz, DestroyLine ≈ 218Hz
--- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 191Hz
+-- ★★ SetOwner 5 : DestroyLine 3 (순환 8)
+-- 60fps 기준: 10 × 60 = 600발/초 (총 속도 유지)
+-- SetOwner ≈ 375Hz, DestroyLine ≈ 225Hz
+-- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 187Hz
 local FIRE_PER_FRAME = 10
-local FIRE_CYCLE = 11      -- 7 + 4
-local SETOWNER_COUNT = 7   -- 앞 7번 SetOwner
+local FIRE_CYCLE = 8       -- 5 + 3
+local SETOWNER_COUNT = 5   -- 앞 5번 SetOwner
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 7:4)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 5:3)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -55,10 +55,10 @@ local function getTorso(character)
 end
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (Torso 7:4)
+-- [GRAB 탭] - F키 킥 그랩 (Torso 5:3)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (Torso 7:4 / SetOwner 우세) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 5:3 / SetOwner 우세) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -98,17 +98,17 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
-            -- ★ 7:4 비율 (순환 11)
+            -- ★ 5:3 비율 (순환 8)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1   -- 1~11 순환
+                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
                 local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
                 
-                if phase <= SETOWNER_COUNT then   -- 1~7: SetOwner (7번)
+                if phase <= SETOWNER_COUNT then   -- 1~5: SetOwner (5번)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
-                else   -- 8~11: DestroyLine (4번)
+                else   -- 6~8: DestroyLine (3번)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -120,7 +120,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (Torso 7:4)",
+    Name = "F키 조준 킥 그랩 (Torso 5:3)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -142,7 +142,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 7:4)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 5:3)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -268,17 +268,17 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 7:4 비율 (순환 11)
+            -- ★ 5:3 비율 (순환 8)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1   -- 1~11 순환
+                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
                 local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
                 
-                if phase <= SETOWNER_COUNT then   -- 1~7: SetOwner (7번)
+                if phase <= SETOWNER_COUNT then   -- 1~5: SetOwner (5번)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
-                else   -- 8~11: DestroyLine (4번)
+                else   -- 6~8: DestroyLine (3번)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -307,7 +307,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (몸통 락 / 7:4 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 5:3 / 27 텔포)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -466,4 +466,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 7:4 / FIRE_PER_FRAME = 10 (SetOwner ≈ 382Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 5:3 / FIRE_PER_FRAME = 10 (SetOwner ≈ 375Hz @60fps)", Duration = 3})
