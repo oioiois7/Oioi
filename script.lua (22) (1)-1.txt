@@ -37,7 +37,6 @@ end
 local function applyStrongHold(torso, targetPos, faceCF)
     if not torso or not torso.Parent then return end
 
-    -- BodyPosition (위치 완전 고정)
     local bp = torso:FindFirstChild("KickBodyPos")
     if not bp then
         bp = Instance.new("BodyPosition")
@@ -55,7 +54,6 @@ local function applyStrongHold(torso, targetPos, faceCF)
     end
     bp.Position = targetPos
 
-    -- BodyGyro (회전 완전 고정)
     local bg = torso:FindFirstChild("KickBodyGyro")
     if not bg then
         bg = Instance.new("BodyGyro")
@@ -177,8 +175,8 @@ GrabTab:CreateKeybind({
 
 --=============================================
 -- [KICK 탭] - 블롭맨 오너 킥
--- BodyPosition(강화) + BodyGyro(신규) + SetOwner 20 : DestroyLine 16
--- @60fps 기준 ≈ 1200Hz : 960Hz
+-- BodyPosition(강화) + BodyGyro + SetOwner 30 : DestroyLine 24
+-- @60fps 기준 ≈ 1800Hz : 1440Hz
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -239,11 +237,11 @@ local function startKickLoop()
                 continue
             end
 
-            -- 고정 목표 위치: 내 머리 위 20스터드
+            -- 고정 목표: 내 머리 위 20스터드 + 상대가 나를 바라보는 자세
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
             local faceCF    = CFrame.lookAt(myHRP.Position, tHRP.Position)
 
-            -- ★ BodyPosition + BodyGyro 강화 적용 (매 반복 갱신)
+            -- BodyPosition + BodyGyro 강화 적용
             applyStrongHold(tHRP, targetPos, faceCF)
 
             -- 물리 제거
@@ -252,10 +250,10 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-            -- ★★★ SetOwner 20회 버스트 (~1200Hz @60fps) ★★★
+            -- ★★★ SetOwner 30회 버스트 (~1800Hz @60fps) ★★★
             local burstTorso = getValidTorso(tChar)
             if burstTorso then
-                for i = 1, 20 do
+                for i = 1, 30 do
                     if burstTorso.Parent ~= tChar then break end
                     if not myHRP or not myHRP.Parent then break end
                     local liftCF = CFrame.lookAt(myHRP.Position, burstTorso.Position)
@@ -266,10 +264,10 @@ local function startKickLoop()
             end
             task.wait()
 
-            -- ★★★ DestroyLine 16회 버스트 (~960Hz @60fps) ★★★
+            -- ★★★ DestroyLine 24회 버스트 (~1440Hz @60fps) ★★★
             local burstTorso2 = getValidTorso(tChar)
             if burstTorso2 then
-                for i = 1, 16 do
+                for i = 1, 24 do
                     if burstTorso2.Parent ~= tChar then break end
                     pcall(function()
                         rs.GrabEvents.DestroyGrabLine:FireServer(burstTorso2)
@@ -290,7 +288,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPos+Gyro 강화 · SetOwner 20 : DestroyLine 16 / ≈1200Hz : 960Hz)",
+    Name = "블롭맨 오너 킥 (BodyPos+Gyro 강화 · SetOwner 30 : DestroyLine 24 / ≈1800Hz : 1440Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -470,4 +468,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 20 : DestroyLine 16 (≈1200Hz : 960Hz) · BodyPos+Gyro 강화 · 몸통 정밀", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 30 : DestroyLine 24 (≈1800Hz : 1440Hz) · BodyPos+Gyro 강화", Duration = 3})
