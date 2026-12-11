@@ -17,10 +17,8 @@ local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
 --=============================================
--- [몸통 정밀 검증 헬퍼] ★ NEW
+-- [몸통 정밀 검증 헬퍼]
 --=============================================
--- 상대 몸통(HumanoidRootPart)을 반환하되, 아래 5중 조건을 모두 통과할 때만 반환
--- (그 외의 경우 nil → 호출 자체를 스킵하여 잘못된 파트/파괴된 파트/앵커 파트에 쏘는 것을 방지)
 local function getValidTorso(char)
     if not char or not char.Parent then return nil end
     local part = char:FindFirstChild("HumanoidRootPart")
@@ -31,6 +29,57 @@ local function getValidTorso(char)
     if not part:IsDescendantOf(workspace) then return nil end
     if part.Anchored then return nil end
     return part
+end
+
+--=============================================
+-- [BodyPosition + BodyGyro 강화 헬퍼]
+--=============================================
+local function applyStrongHold(torso, targetPos, faceCF)
+    if not torso or not torso.Parent then return end
+
+    -- BodyPosition (위치 완전 고정)
+    local bp = torso:FindFirstChild("KickBodyPos")
+    if not bp then
+        bp = Instance.new("BodyPosition")
+        bp.Name        = "KickBodyPos"
+        bp.MaxForce    = Vector3.new(math.huge, math.huge, math.huge)
+        bp.P           = 150000
+        bp.D           = 8000
+        bp.MaxVelocity = 1e6
+        bp.Parent      = torso
+    else
+        bp.MaxForce    = Vector3.new(math.huge, math.huge, math.huge)
+        bp.P           = 150000
+        bp.D           = 8000
+        bp.MaxVelocity = 1e6
+    end
+    bp.Position = targetPos
+
+    -- BodyGyro (회전 완전 고정)
+    local bg = torso:FindFirstChild("KickBodyGyro")
+    if not bg then
+        bg = Instance.new("BodyGyro")
+        bg.Name      = "KickBodyGyro"
+        bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bg.P         = 30000
+        bg.D         = 3000
+        bg.Parent    = torso
+    else
+        bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bg.P         = 30000
+        bg.D         = 3000
+    end
+    if faceCF then bg.CFrame = faceCF end
+end
+
+local function clearBodyHold(torso)
+    if not torso then return end
+    for _, v in pairs(torso:GetChildren()) do
+        if v:IsA("BodyPosition") or v:IsA("BodyGyro")
+           or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+            v:Destroy()
+        end
+    end
 end
 
 --=============================================
@@ -65,14 +114,12 @@ local function startFKeyAttack(targetPlayer)
     fAttackConnection = RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
         
-        -- ★ 매 Heartbeat마다 내 몸통 재획득 + 검증
         local myChar = plr.Character
         local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
         if myRoot and (not myRoot:IsA("BasePart") or myRoot.Parent ~= myChar) then
             myRoot = nil
         end
         
-        -- ★ 매 Heartbeat마다 상대 몸통 재획득 + 5중 검증
         local tgtChar = fAttackTarget.Character
         local tgtRoot = getValidTorso(tgtChar)
         local tgtHum  = tgtChar and tgtChar:FindFirstChildOfClass("Humanoid")
@@ -86,20 +133,16 @@ local function startFKeyAttack(targetPlayer)
             tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
         end
         
-        -- 클라이언트 측 시각적 강제 (기존과 동일 로직)
         local camCF = camera.CFrame
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tgtRoot.Position).Magnitude <= 30 then
             fCounter = fCounter + 1
-            
-            -- ★ 호출 직전 tgtRoot 재검증 (Heartbeat 콜백 중 파괴될 수 있음)
             local callTarget = getValidTorso(tgtChar)
             if not callTarget then return end
             
             if fCounter % 2 == 0 then
                 pcall(function()
-                    -- ★ 검증된 몸통 + 최신 myRoot 기준 CFrame
                     rs.GrabEvents.SetNetworkOwner:FireServer(
                         callTarget,
                         CFrame.lookAt(myRoot.Position, callTarget.Position)
@@ -133,8 +176,9 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (몸통 정밀 타겟)
--- BodyPosition 고정 + SetOwner 12 : DestroyGrabLine 10 (720Hz : 600Hz)
+-- [KICK 탭] - 블롭맨 오너 킥
+-- BodyPosition(강화) + BodyGyro(신규) + SetOwner 20 : DestroyLine 16
+-- @60fps 기준 ≈ 1200Hz : 960Hz
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -170,14 +214,12 @@ local function startKickLoop()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
 
-            -- ★ 매 반복마다 내 몸통 재획득 + 검증
             local myChar = plr.Character
             local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
             if myHRP and (not myHRP:IsA("BasePart") or myHRP.Parent ~= myChar) then
                 myHRP = nil
             end
 
-            -- ★ 매 반복마다 상대 몸통 재획득 + 5중 검증 (리스폰/교체 대응)
             local tChar  = selectedKickPlayer.Character
             local tHum   = tChar and tChar:FindFirstChildOfClass("Humanoid")
             local tHRP   = getValidTorso(tChar)
@@ -187,7 +229,7 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ FETCH: 거리 30 이상이면 자신을 대상 쪽으로 텔레포트
+            -- FETCH
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             if dist > 30 then
                 pcall(function()
@@ -197,29 +239,12 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ 고정 위치: 내 머리 바로 위 20스터드
+            -- 고정 목표 위치: 내 머리 위 20스터드
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+            local faceCF    = CFrame.lookAt(myHRP.Position, tHRP.Position)
 
-            -- ★ BodyPosition 생성/갱신 (상대 몸통에만)
-            if not tHRP:FindFirstChild("KickBodyPos") then
-                for _, v in pairs(tHRP:GetChildren()) do
-                    if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                       or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                        v:Destroy()
-                    end
-                end
-
-                local bp = Instance.new("BodyPosition")
-                bp.Name     = "KickBodyPos"
-                bp.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-                bp.P        = 30000
-                bp.D        = 1500
-                bp.Position = targetPos
-                bp.Parent   = tHRP
-            end
-
-            local bp = tHRP:FindFirstChild("KickBodyPos")
-            if bp then bp.Position = targetPos end
+            -- ★ BodyPosition + BodyGyro 강화 적용 (매 반복 갱신)
+            applyStrongHold(tHRP, targetPos, faceCF)
 
             -- 물리 제거
             tHRP.AssemblyLinearVelocity  = Vector3.zero
@@ -227,34 +252,31 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-            -- ★★★ SetOwner 12회 버스트 (몸통 정밀 타겟) ★★★
-            -- 버스트 직전 재검증
+            -- ★★★ SetOwner 20회 버스트 (~1200Hz @60fps) ★★★
             local burstTorso = getValidTorso(tChar)
             if burstTorso then
-                for i = 1, 12 do
-                    -- ★ 매 iteration fast-check: 몸통이 파괴됐거나 교체되면 즉시 중단
+                for i = 1, 20 do
                     if burstTorso.Parent ~= tChar then break end
                     if not myHRP or not myHRP.Parent then break end
-                    -- ★ 매 호출마다 최신 좌표 기반 CFrame
                     local liftCF = CFrame.lookAt(myHRP.Position, burstTorso.Position)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(burstTorso, liftCF)
                     end)
                 end
             end
-            task.wait()   -- 1프레임 양보
+            task.wait()
 
-            -- ★★★ DestroyLine 10회 버스트 (몸통 정밀 타겟) ★★★
+            -- ★★★ DestroyLine 16회 버스트 (~960Hz @60fps) ★★★
             local burstTorso2 = getValidTorso(tChar)
             if burstTorso2 then
-                for i = 1, 10 do
+                for i = 1, 16 do
                     if burstTorso2.Parent ~= tChar then break end
                     pcall(function()
                         rs.GrabEvents.DestroyGrabLine:FireServer(burstTorso2)
                     end)
                 end
             end
-            task.wait()   -- 1프레임 양보
+            task.wait()
         end
     end)
 end
@@ -263,19 +285,12 @@ local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if tHRP then
-            for _, v in pairs(tHRP:GetChildren()) do
-                if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                   or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                    v:Destroy()
-                end
-            end
-        end
+        if tHRP then clearBodyHold(tHRP) end
     end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPosition + SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz · 몸통 정밀)",
+    Name = "블롭맨 오너 킥 (BodyPos+Gyro 강화 · SetOwner 20 : DestroyLine 16 / ≈1200Hz : 960Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -365,7 +380,7 @@ KickTab:CreateToggle({
                         end
 
                         local tChar = selectedKickPlayer and selectedKickPlayer.Character
-                        local tRoot = getValidTorso(tChar)  -- ★ 몸통 정밀 검증으로 통일
+                        local tRoot = getValidTorso(tChar)
                         local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
 
                         if tRoot and tHum and soundPart.Parent and tHum.Health > 0 then
@@ -455,4 +470,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "몸통 정밀 5중 검증 · SetOwner 12 : DestroyLine 10 / 720Hz : 600Hz · BodyPosition 고정", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner 20 : DestroyLine 16 (≈1200Hz : 960Hz) · BodyPos+Gyro 강화 · 몸통 정밀", Duration = 3})
