@@ -96,7 +96,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (BodyPosition 고정 + 6:5 번갈아)
+-- [KICK 탭] - 블롭맨 오너 킥 (BodyPosition 고정 + 6:5 + 1프레임 대기)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -139,7 +139,6 @@ local function startKickLoop()
             local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
 
             if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
-                -- 무효 타겟일 때만 대기 (크래시 방지)
                 task.wait(0.015)
                 continue
             end
@@ -154,6 +153,7 @@ local function startKickLoop()
                 pcall(function()
                     rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, tHRP.CFrame)
                 end)
+                task.wait()   -- ★ 텔레포트 후 1프레임 대기
                 continue
             end
 
@@ -189,7 +189,7 @@ local function startKickLoop()
             -- ★ 모든 호출은 상대 몸통 좌표 기준
             local tHRPCF = tHRP.CFrame
 
-            -- ★ 셋오너 6회 → 디트로이트 5회 (번갈아 X, 순차 6:5)
+            -- ★ 셋오너 6회 → 디트로이트 5회
             for i = 1, 6 do
                 pcall(function()
                     rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, tHRPCF)
@@ -203,7 +203,7 @@ local function startKickLoop()
                 end)
             end
 
-            -- ★ 다음 프레임 대기 없음 (task.wait 제거)
+            task.wait()   -- ★ 다음 프레임 대기
         end
     end)
 end
@@ -224,7 +224,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (BodyPosition y=20 + 6:5 무제한)",
+    Name = "블롭맨 오너 킥 (BodyPosition y=20 + 6:5)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -404,4 +404,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "6:5 무제한 호출 + BodyPosition 고정 + 몸통 좌표 통일", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "6:5 호출 + BodyPosition 고정 + 몸통 좌표 통일 + 1프레임 대기", Duration = 3})
