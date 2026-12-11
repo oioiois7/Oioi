@@ -20,19 +20,37 @@ local rs = ReplicatedStorage
 -- [글로벌 설정]
 --=============================================
 local KICK_RANGE = 27
--- ★★ SetOwner 5 : DestroyLine 3 (순환 8)
--- 60fps 기준: 10 × 60 = 600발/초 (총 속도 유지)
+-- ★ 5:3 교차 패턴 (순환 8) / 총 속도 600발/초 @60fps 유지
 -- SetOwner ≈ 375Hz, DestroyLine ≈ 225Hz
--- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 187Hz
 local FIRE_PER_FRAME = 10
-local FIRE_CYCLE = 8       -- 5 + 3
-local SETOWNER_COUNT = 5   -- 앞 5번 SetOwner
+
+--=============================================
+-- [원격 이벤트 & 패턴 캐싱 (끊김 방지)]
+--=============================================
+local GrabEvents = rs:WaitForChild("GrabEvents")
+local SetNetOwner  = GrabEvents:WaitForChild("SetNetworkOwner")
+local CreateLine   = GrabEvents:WaitForChild("CreateGrabLine")
+local DestroyLine  = GrabEvents:WaitForChild("DestroyGrabLine")
+
+-- FireServer 함수 레퍼런스 미리 바인딩 (pcall 클로저 제거용)
+local SetNetOwner_Fire   = SetNetOwner.FireServer
+local CreateLine_Fire    = CreateLine.FireServer
+local DestroyLine_Fire   = DestroyLine.FireServer
+
+-- 5:3 교차 패턴: SO, DL, SO, DL, SO, SO, DL, SO
+-- true = SetOwner(5회) / false = DestroyLine(3회)
+-- 최대 연속 2회로 제한 → 전환점 끊김 제거
+local FIRE_PATTERN = { true, false, true, false, true, true, false, true }
+local PATTERN_LEN  = 8   -- = #FIRE_PATTERN
+
+-- 빈 CFrame 상수 (매번 생성 방지)
+local EMPTY_CF = CFrame.new()
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 5:3)",
+    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 5:3 Interleaved)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -55,10 +73,10 @@ local function getTorso(character)
 end
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (Torso 5:3)
+-- [GRAB 탭] - F키 킥 그랩 (Torso 5:3 교차)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (Torso 5:3 / SetOwner 우세) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 5:3 교차 / SetOwner 우세) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -98,21 +116,19 @@ local function startFKeyAttack(targetPlayer)
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
         
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
-            -- ★ 5:3 비율 (순환 8)
+            -- ★ aimCF는 프레임당 1회만 계산 (위치 고정)
+            local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
+            
+            -- ★ 교차 패턴으로 발사 (전환점 끊김 없음)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
-                local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
+                local idx = ((fCounter - 1) % PATTERN_LEN) + 1
                 
-                if phase <= SETOWNER_COUNT then   -- 1~5: SetOwner (5번)
-                    pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
-                    end)
-                else   -- 6~8: DestroyLine (3번)
-                    pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
-                        rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
-                    end)
+                if FIRE_PATTERN[idx] then
+                    pcall(SetNetOwner_Fire, SetNetOwner, tTorso, aimCF)
+                else
+                    pcall(CreateLine_Fire,  CreateLine,  tTorso, EMPTY_CF)
+                    pcall(DestroyLine_Fire, DestroyLine, tTorso)
                 end
             end
         end
@@ -120,7 +136,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (Torso 5:3)",
+    Name = "F키 조준 킥 그랩 (Torso 5:3 교차)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -142,7 +158,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 5:3)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 5:3 교차)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -268,21 +284,19 @@ local function startKickLoop()
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 5:3 비율 (순환 8)
+            -- ★ aimCF는 프레임당 1회만 계산
+            local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
+            
+            -- ★ 교차 패턴으로 발사 (전환점 끊김 없음)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
-                local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
+                local idx = ((kickCounter - 1) % PATTERN_LEN) + 1
                 
-                if phase <= SETOWNER_COUNT then   -- 1~5: SetOwner (5번)
-                    pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
-                    end)
-                else   -- 6~8: DestroyLine (3번)
-                    pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
-                        rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
-                    end)
+                if FIRE_PATTERN[idx] then
+                    pcall(SetNetOwner_Fire, SetNetOwner, tTorso, aimCF)
+                else
+                    pcall(CreateLine_Fire,  CreateLine,  tTorso, EMPTY_CF)
+                    pcall(DestroyLine_Fire, DestroyLine, tTorso)
                 end
             end
             
@@ -307,7 +321,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (몸통 락 / 5:3 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 5:3 교차 / 27 텔포)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -331,8 +345,6 @@ KickTab:CreateToggle({
     Callback = function(Value)
         local SpawnToy    = rs:WaitForChild("MenuToys"):WaitForChild("SpawnToyRemoteFunction")
         local DestroyToy  = rs:WaitForChild("MenuToys"):WaitForChild("DestroyToy")
-        local SetNetOwner = rs:WaitForChild("GrabEvents"):WaitForChild("SetNetworkOwner")
-        local DestroyLine = rs:WaitForChild("GrabEvents"):WaitForChild("DestroyGrabLine")
 
         local toysFolder = workspace:WaitForChild(plr.Name .. "SpawnedInToys", 5)
 
@@ -390,8 +402,8 @@ KickTab:CreateToggle({
             end
 
             pcall(function()
-                SetNetOwner:FireServer(soundPart, soundPart.CFrame)
-                DestroyLine:FireServer(soundPart)
+                SetNetOwner_Fire(SetNetOwner, soundPart, soundPart.CFrame)
+                DestroyLine_Fire(DestroyLine, soundPart)
             end)
 
             local function applyVisibility()
@@ -466,4 +478,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 5:3 / FIRE_PER_FRAME = 10 (SetOwner ≈ 375Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 5:3 교차 / FIRE_PER_FRAME = 10 (SetOwner ≈ 375Hz @60fps)", Duration = 3})
