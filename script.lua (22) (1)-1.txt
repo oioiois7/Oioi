@@ -23,10 +23,12 @@ local KICK_RANGE = 27
 -- ★★ SetOwner 6 : DestroyLine 5 (순환 11)
 -- 60fps 기준: 11 × 60 = 660발/초 (Hz 유지)
 -- SetOwner ≈ 360Hz, DestroyLine ≈ 300Hz
--- 30fps 기준: 11 × 30 = 330발/초, SetOwner ≈ 180Hz
 local FIRE_PER_FRAME = 11
 local FIRE_CYCLE = 11      -- 6 + 5
 local SETOWNER_COUNT = 6   -- 앞 6번 SetOwner
+
+-- ★★ 머리 위 Y 오프셋
+local HEAD_Y_OFFSET = 20
 
 --=============================================
 -- [UI 생성]
@@ -58,7 +60,7 @@ end
 -- [GRAB 탭] - F키 킥 그랩 (Torso 6:5)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (Torso 6:5 / SetOwner 우세) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 6:5 / 머리 위 20Y 풀) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -91,24 +93,64 @@ local function startFKeyAttack(targetPlayer)
         if tTorso.Parent ~= tgtChar then return end
         if tgtHum and tgtHum.Health <= 0 then return end
         
-        tgtRoot.AssemblyLinearVelocity = Vector3.zero
-        if tgtHum then tgtHum.PlatformStand = true end
+        -- ★ 내 머리 위치 기준 + 20Y 목표
+        local myHead = myChar:FindFirstChild("Head")
+        local headPos = myHead and myHead.Position or (myRoot.Position + Vector3.new(0, 1.5, 0))
+        local targetPos = headPos + Vector3.new(0, HEAD_Y_OFFSET, 0)
         
-        local camCF = camera.CFrame
-        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
+        -- ★ 몸통(tTorso)에 BodyPosition + BodyGyro (빠른 풀)
+        local bodyPos = tTorso:FindFirstChild("KickBodyPos")
+        if not bodyPos then
+            for _, v in pairs(tTorso:GetChildren()) do
+                if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                    if v.Name:match("^Kick") == nil then v:Destroy() end
+                end
+            end
+            bodyPos = Instance.new("BodyPosition")
+            bodyPos.Name = "KickBodyPos"
+            bodyPos.Parent = tTorso
+        end
+        bodyPos.P = 150000                       -- ★ 매우 강한 P → 빠른 끌어오기
+        bodyPos.D = 1000
+        bodyPos.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bodyPos.Position = targetPos
         
-        if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
+        local bodyGyro = tTorso:FindFirstChild("KickBodyGyro")
+        if not bodyGyro then
+            bodyGyro = Instance.new("BodyGyro")
+            bodyGyro.Name = "KickBodyGyro"
+            bodyGyro.Parent = tTorso
+        end
+        bodyGyro.P = 150000
+        bodyGyro.D = 1000
+        bodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bodyGyro.CFrame = CFrame.Angles(0, 0, 0)
+        
+        -- ★ 즉시 속도 부스터 (멀리 있을수록 강하게)
+        local diff = targetPos - tTorso.Position
+        local dist = diff.Magnitude
+        if dist > 0.5 then
+            tTorso.AssemblyLinearVelocity = diff.Unit * math.min(dist * 40 + 200, 2500)
+        end
+        tTorso.AssemblyAngularVelocity = Vector3.zero
+        
+        if tgtHum then 
+            tgtHum.PlatformStand = true 
+            tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
+        end
+        
+        if (myRoot.Position - tTorso.Position).Magnitude <= 40 then
             -- ★ 6:5 비율 (순환 11)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1   -- 1~11 순환
+                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1
                 local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
                 
-                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner (6번)
+                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
-                else   -- 7~11: DestroyLine (5번)
+                else   -- 7~11: DestroyLine
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -120,7 +162,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (Torso 6:5)",
+    Name = "F키 조준 킥 그랩 (Torso 6:5 / 머리+20Y)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -142,7 +184,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 6:5)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 6:5 / 머리+20Y 풀)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -209,61 +251,49 @@ local function startKickLoop()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
             else
-                local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+                -- ★ 내 머리 기준 + 20Y 목표
+                local myHead = myChar:FindFirstChild("Head")
+                local headPos = myHead and myHead.Position or (myHRP.Position + Vector3.new(0, 1.5, 0))
+                local targetPos = headPos + Vector3.new(0, HEAD_Y_OFFSET, 0)
                 
                 ---------------------------------------------------------
-                -- ★ 몸통(HRP)에만 AlignPosition + AlignOrientation
+                -- ★ 몸통(tTorso)에만 BodyPosition + BodyGyro (빠른 풀)
                 ---------------------------------------------------------
-                local att0 = tHRP:FindFirstChild("KickAtt0")
-                if not att0 then
-                    att0 = Instance.new("Attachment")
-                    att0.Name = "KickAtt0"
-                    att0.Parent = tHRP
-                end
-                
-                local align = tHRP:FindFirstChild("KickAlign")
-                if not align then
-                    for _, v in pairs(tHRP:GetChildren()) do
+                local bodyPos = tTorso:FindFirstChild("KickBodyPos")
+                if not bodyPos then
+                    for _, v in pairs(tTorso:GetChildren()) do
                         if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
                             if v.Name:match("^Kick") == nil then v:Destroy() end
                         end
                     end
-                    align = Instance.new("AlignPosition")
-                    align.Name = "KickAlign"
-                    align.Mode = Enum.PositionAlignmentMode.OneAttachment
-                    align.Attachment0 = att0
-                    align.MaxForce = math.huge
-                    align.MaxVelocity = math.huge
-                    align.Responsiveness = 500
-                    align.RigidityEnabled = true
-                    align.Parent = tHRP
+                    bodyPos = Instance.new("BodyPosition")
+                    bodyPos.Name = "KickBodyPos"
+                    bodyPos.Parent = tTorso
                 end
+                bodyPos.P = 150000                       -- ★ 매우 강한 P → 빠른 끌어오기
+                bodyPos.D = 1000
+                bodyPos.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                bodyPos.Position = targetPos
                 
-                local rot = tHRP:FindFirstChild("KickRot")
-                if not rot then
-                    rot = Instance.new("AlignOrientation")
-                    rot.Name = "KickRot"
-                    rot.Mode = Enum.OrientationAlignmentMode.OneAttachment
-                    rot.Attachment0 = att0
-                    rot.MaxTorque = math.huge
-                    rot.Responsiveness = 500
-                    rot.RigidityEnabled = true
-                    rot.Parent = tHRP
+                local bodyGyro = tTorso:FindFirstChild("KickBodyGyro")
+                if not bodyGyro then
+                    bodyGyro = Instance.new("BodyGyro")
+                    bodyGyro.Name = "KickBodyGyro"
+                    bodyGyro.Parent = tTorso
                 end
+                bodyGyro.P = 150000
+                bodyGyro.D = 1000
+                bodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+                bodyGyro.CFrame = CFrame.Angles(0, 0, 0)
                 
-                align.Position = targetPos
-                align.MaxForce = math.huge
-                align.MaxVelocity = math.huge
-                align.Responsiveness = 500
-                align.RigidityEnabled = true
+                -- ★ 즉시 속도 부스터 (멀리 있을수록 강하게 → 빠른 끌어오기)
+                local diff = targetPos - tTorso.Position
+                local d = diff.Magnitude
+                if d > 0.5 then
+                    tTorso.AssemblyLinearVelocity = diff.Unit * math.min(d * 40 + 200, 2500)
+                end
+                tTorso.AssemblyAngularVelocity = Vector3.zero
                 
-                rot.CFrame = CFrame.Angles(0, 0, 0)
-                rot.MaxTorque = math.huge
-                rot.Responsiveness = 500
-                rot.RigidityEnabled = true
-                
-                tHRP.AssemblyLinearVelocity = Vector3.zero
-                tHRP.AssemblyAngularVelocity = Vector3.zero
                 tHum.PlatformStand = true
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
@@ -271,14 +301,14 @@ local function startKickLoop()
             -- ★ 6:5 비율 (순환 11)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1   -- 1~11 순환
+                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1
                 local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
                 
-                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner (6번)
+                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
-                else   -- 7~11: DestroyLine (5번)
+                else   -- 7~11: DestroyLine
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -295,10 +325,21 @@ local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tChar = selectedKickPlayer.Character
+        local tTorso = getTorso(tChar)
+        if tTorso then
+            for _, v in pairs(tTorso:GetChildren()) do
+                if v.Name == "KickBodyPos" or v.Name == "KickBodyGyro" 
+                or v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" then
+                    v:Destroy()
+                end
+            end
+        end
+        -- (레거시 정리) HRP에 남아있을 수 있는 인스턴스 제거
         local tHRP = tChar:FindFirstChild("HumanoidRootPart")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
-                if v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" then
+                if v.Name == "KickBodyPos" or v.Name == "KickBodyGyro"
+                or v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" then
                     v:Destroy()
                 end
             end
@@ -307,7 +348,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (몸통 락 / 6:5 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 6:5 / 머리+20Y 빠른 풀)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -466,4 +507,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 6:5 / FIRE_PER_FRAME = 11 (SetOwner ≈ 360Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock (머리+20Y 빠른 풀) / 6:5 / SetOwner ≈ 360Hz @60fps", Duration = 3})
