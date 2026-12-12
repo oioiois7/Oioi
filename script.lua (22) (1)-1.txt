@@ -20,19 +20,22 @@ local rs = ReplicatedStorage
 -- [글로벌 설정]
 --=============================================
 local KICK_RANGE = 27
--- ★★ SetOwner 6 : DestroyLine 2 (순환 8)
--- 60fps 기준: 10 × 60 = 600발/초 (총 속도 유지)
--- SetOwner ≈ 450Hz, DestroyLine ≈ 150Hz
--- 30fps 기준: 10 × 30 = 300발/초, SetOwner ≈ 225Hz
-local FIRE_PER_FRAME = 10
-local FIRE_CYCLE = 8       -- 6 + 2
-local SETOWNER_COUNT = 6   -- 앞 6번 SetOwner
+-- ★★ SetOwner 6 : DestroyLine 4 (순환 10)
+-- 60fps 기준: 20 × 60 = 1200발/초
+-- SetOwner ≈ 720Hz, DestroyLine ≈ 480Hz
+local FIRE_PER_FRAME = 20
+local FIRE_CYCLE = 10
+local SETOWNER_COUNT = 6
+
+-- ★★★ BodyPosition / BodyGyro 강화 수치
+local MAX_FORCE_VEC = Vector3.new(9e9, 9e9, 9e9)
+local MAX_TORQUE_VEC = Vector3.new(9e9, 9e9, 9e9)
 
 --=============================================
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Torso Lock 6:2)",
+    Name = "🔥 FSOF Extreme Kick Hub (BodyLock MAX)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -55,10 +58,113 @@ local function getTorso(character)
 end
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (Torso 6:2)
+-- ★★★ [핵심 헬퍼] 강화된 BodyPosition + BodyGyro + BodyVelocity 부착
+--=============================================
+local function strengthenBodyLock(hrp, targetPos)
+    if not hrp or not hrp.Parent then return end
+    
+    ---------------------------------------------------------
+    -- 1) Attachment (Align용)
+    ---------------------------------------------------------
+    local att0 = hrp:FindFirstChild("KickAtt0")
+    if not att0 then
+        att0 = Instance.new("Attachment")
+        att0.Name = "KickAtt0"
+        att0.Parent = hrp
+    end
+    
+    ---------------------------------------------------------
+    -- 2) AlignPosition (Responsiveness 최대화)
+    ---------------------------------------------------------
+    local align = hrp:FindFirstChild("KickAlign")
+    if not align then
+        for _, v in pairs(hrp:GetChildren()) do
+            if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") or v:IsA("BodyVelocity") then
+                if v.Name:match("^Kick") == nil then v:Destroy() end
+            end
+        end
+        align = Instance.new("AlignPosition")
+        align.Name = "KickAlign"
+        align.Mode = Enum.PositionAlignmentMode.OneAttachment
+        align.Attachment0 = att0
+        align.Parent = hrp
+    end
+    align.MaxForce = math.huge
+    align.MaxVelocity = math.huge
+    align.Responsiveness = 1000   -- ★ 500 → 1000 강화
+    align.RigidityEnabled = true
+    align.Position = targetPos
+    
+    ---------------------------------------------------------
+    -- 3) AlignOrientation
+    ---------------------------------------------------------
+    local rot = hrp:FindFirstChild("KickRot")
+    if not rot then
+        rot = Instance.new("AlignOrientation")
+        rot.Name = "KickRot"
+        rot.Mode = Enum.OrientationAlignmentMode.OneAttachment
+        rot.Attachment0 = att0
+        rot.Parent = hrp
+    end
+    rot.MaxTorque = math.huge
+    rot.Responsiveness = 1000     -- ★ 500 → 1000 강화
+    rot.RigidityEnabled = true
+    rot.CFrame = CFrame.Angles(0, 0, 0)
+    
+    ---------------------------------------------------------
+    -- 4) ★ BodyPosition (MAX FORCE 추가 강화)
+    ---------------------------------------------------------
+    local bp = hrp:FindFirstChild("KickBP")
+    if not bp then
+        bp = Instance.new("BodyPosition")
+        bp.Name = "KickBP"
+        bp.Parent = hrp
+    end
+    bp.Position = targetPos
+    bp.MaxForce = MAX_FORCE_VEC   -- ★ 9e9 강화
+    bp.P = 12500                   -- ★ 최대 반응성 (기본 3000)
+    bp.D = 1000                    -- ★ 오버슈트 억제
+    bp.MaxVelocity = math.huge
+    
+    ---------------------------------------------------------
+    -- 5) ★ BodyGyro (MAX TORQUE)
+    ---------------------------------------------------------
+    local bg = hrp:FindFirstChild("KickBG")
+    if not bg then
+        bg = Instance.new("BodyGyro")
+        bg.Name = "KickBG"
+        bg.Parent = hrp
+    end
+    bg.CFrame = CFrame.Angles(0, 0, 0)
+    bg.MaxTorque = MAX_TORQUE_VEC   -- ★ 9e9 강화
+    bg.P = 12500
+    bg.D = 1000
+    
+    ---------------------------------------------------------
+    -- 6) ★ BodyVelocity (모든 이동 차단)
+    ---------------------------------------------------------
+    local bv = hrp:FindFirstChild("KickBV")
+    if not bv then
+        bv = Instance.new("BodyVelocity")
+        bv.Name = "KickBV"
+        bv.Parent = hrp
+    end
+    bv.Velocity = Vector3.zero
+    bv.MaxForce = MAX_FORCE_VEC      -- ★ 9e9 강화
+    bv.P = 12500
+    
+    ---------------------------------------------------------
+    -- 7) 물리 안정화
+    ---------------------------------------------------------
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+end
+
+--=============================================
+-- [GRAB 탭] - F키 킥 그랩 (Torso 6:4 / BodyLock MAX)
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (Torso 6:2 / SetOwner 우세) ===")
+GrabTab:CreateSection("=== 킥 그랩 (Torso 6:4 / BodyLock MAX / 1200Hz) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -91,24 +197,25 @@ local function startFKeyAttack(targetPlayer)
         if tTorso.Parent ~= tgtChar then return end
         if tgtHum and tgtHum.Health <= 0 then return end
         
-        tgtRoot.AssemblyLinearVelocity = Vector3.zero
         if tgtHum then tgtHum.PlatformStand = true end
         
         local camCF = camera.CFrame
-        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
+        local lockPos = camCF.Position + camCF.LookVector * 20
+        
+        -- ★★★ 강화된 BodyPosition 락 적용
+        strengthenBodyLock(tgtRoot, lockPos)
         
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
-            -- ★ 6:2 비율 (순환 8)
             for _ = 1, FIRE_PER_FRAME do
                 fCounter = fCounter + 1
-                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
+                local phase = ((fCounter - 1) % FIRE_CYCLE) + 1
                 local aimCF = CFrame.lookAt(myRoot.Position, tTorso.Position)
                 
-                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner (6번)
+                if phase <= SETOWNER_COUNT then
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
-                else   -- 7~8: DestroyLine (2번)
+                else
                     pcall(function()
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
@@ -119,7 +226,7 @@ local function startFKeyAttack(targetPlayer)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (Torso 6:2)",
+    Name = "F키 조준 킥 그랩 (Torso 6:4 / BodyLock MAX)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -141,7 +248,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 6:2)
+-- [KICK 탭] - 블롭맨 오너 킥 (몸통 락 / 6:4 / BodyLock MAX)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -210,74 +317,24 @@ local function startKickLoop()
             else
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
-                ---------------------------------------------------------
-                -- ★ 몸통(HRP)에만 AlignPosition + AlignOrientation
-                ---------------------------------------------------------
-                local att0 = tHRP:FindFirstChild("KickAtt0")
-                if not att0 then
-                    att0 = Instance.new("Attachment")
-                    att0.Name = "KickAtt0"
-                    att0.Parent = tHRP
-                end
+                -- ★★★ 강화된 BodyLock 적용
+                strengthenBodyLock(tHRP, targetPos)
                 
-                local align = tHRP:FindFirstChild("KickAlign")
-                if not align then
-                    for _, v in pairs(tHRP:GetChildren()) do
-                        if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
-                            if v.Name:match("^Kick") == nil then v:Destroy() end
-                        end
-                    end
-                    align = Instance.new("AlignPosition")
-                    align.Name = "KickAlign"
-                    align.Mode = Enum.PositionAlignmentMode.OneAttachment
-                    align.Attachment0 = att0
-                    align.MaxForce = math.huge
-                    align.MaxVelocity = math.huge
-                    align.Responsiveness = 500
-                    align.RigidityEnabled = true
-                    align.Parent = tHRP
-                end
-                
-                local rot = tHRP:FindFirstChild("KickRot")
-                if not rot then
-                    rot = Instance.new("AlignOrientation")
-                    rot.Name = "KickRot"
-                    rot.Mode = Enum.OrientationAlignmentMode.OneAttachment
-                    rot.Attachment0 = att0
-                    rot.MaxTorque = math.huge
-                    rot.Responsiveness = 500
-                    rot.RigidityEnabled = true
-                    rot.Parent = tHRP
-                end
-                
-                align.Position = targetPos
-                align.MaxForce = math.huge
-                align.MaxVelocity = math.huge
-                align.Responsiveness = 500
-                align.RigidityEnabled = true
-                
-                rot.CFrame = CFrame.Angles(0, 0, 0)
-                rot.MaxTorque = math.huge
-                rot.Responsiveness = 500
-                rot.RigidityEnabled = true
-                
-                tHRP.AssemblyLinearVelocity = Vector3.zero
-                tHRP.AssemblyAngularVelocity = Vector3.zero
                 tHum.PlatformStand = true
                 tHum:ChangeState(Enum.HumanoidStateType.Physics)
             end
             
-            -- ★ 6:2 비율 (순환 8)
+            -- ★ 6:4 비율 (순환 10)
             for _ = 1, FIRE_PER_FRAME do
                 kickCounter = kickCounter + 1
-                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1   -- 1~8 순환
+                local phase = ((kickCounter - 1) % FIRE_CYCLE) + 1
                 local aimCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
                 
-                if phase <= SETOWNER_COUNT then   -- 1~6: SetOwner (6번)
+                if phase <= SETOWNER_COUNT then
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, aimCF)
                     end)
-                else   -- 7~8: DestroyLine (2번)
+                else
                     pcall(function()
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
@@ -296,7 +353,8 @@ local function stopKickLoop()
         local tHRP = tChar:FindFirstChild("HumanoidRootPart")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
-                if v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" then
+                if v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" 
+                   or v.Name == "KickBP" or v.Name == "KickBG" or v.Name == "KickBV" then
                     v:Destroy()
                 end
             end
@@ -305,7 +363,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (몸통 락 / 6:2 / 27 텔포)",
+    Name = "블롭맨 오너 킥 (몸통 락 / 6:4 / BodyLock MAX)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -464,4 +522,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "Torso Lock / 6:2 / FIRE_PER_FRAME = 10 (SetOwner ≈ 450Hz @60fps)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "BodyLock MAX / 6:4 / 1200Hz / BodyPosition 9e9 Force", Duration = 3})
