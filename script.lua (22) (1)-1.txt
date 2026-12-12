@@ -27,7 +27,7 @@ local FIRE_PER_FRAME = 20
 local FIRE_CYCLE = 10
 local SETOWNER_COUNT = 6
 
--- ★★★ BodyPosition / BodyGyro 강화 수치
+-- ★★★ BodyGyro / BodyVelocity 강화 수치 (BodyPosition 제외)
 local MAX_FORCE_VEC = Vector3.new(9e9, 9e9, 9e9)
 local MAX_TORQUE_VEC = Vector3.new(9e9, 9e9, 9e9)
 
@@ -58,7 +58,8 @@ local function getTorso(character)
 end
 
 --=============================================
--- ★★★ [핵심 헬퍼] 강화된 BodyPosition + BodyGyro + BodyVelocity 부착
+-- ★★★ [핵심 헬퍼] 강화된 AlignPosition + AlignOrientation + BodyGyro + BodyVelocity
+--   (BodyPosition 제거)
 --=============================================
 local function strengthenBodyLock(hrp, targetPos)
     if not hrp or not hrp.Parent then return end
@@ -112,22 +113,7 @@ local function strengthenBodyLock(hrp, targetPos)
     rot.CFrame = CFrame.Angles(0, 0, 0)
     
     ---------------------------------------------------------
-    -- 4) ★ BodyPosition (MAX FORCE 추가 강화)
-    ---------------------------------------------------------
-    local bp = hrp:FindFirstChild("KickBP")
-    if not bp then
-        bp = Instance.new("BodyPosition")
-        bp.Name = "KickBP"
-        bp.Parent = hrp
-    end
-    bp.Position = targetPos
-    bp.MaxForce = MAX_FORCE_VEC   -- ★ 9e9 강화
-    bp.P = 12500                   -- ★ 최대 반응성 (기본 3000)
-    bp.D = 1000                    -- ★ 오버슈트 억제
-    bp.MaxVelocity = math.huge
-    
-    ---------------------------------------------------------
-    -- 5) ★ BodyGyro (MAX TORQUE)
+    -- 4) ★ BodyGyro (MAX TORQUE) — BodyPosition 대체 회전 락
     ---------------------------------------------------------
     local bg = hrp:FindFirstChild("KickBG")
     if not bg then
@@ -141,7 +127,7 @@ local function strengthenBodyLock(hrp, targetPos)
     bg.D = 1000
     
     ---------------------------------------------------------
-    -- 6) ★ BodyVelocity (모든 이동 차단)
+    -- 5) ★ BodyVelocity (모든 이동 차단)
     ---------------------------------------------------------
     local bv = hrp:FindFirstChild("KickBV")
     if not bv then
@@ -154,7 +140,7 @@ local function strengthenBodyLock(hrp, targetPos)
     bv.P = 12500
     
     ---------------------------------------------------------
-    -- 7) 물리 안정화
+    -- 6) 물리 안정화
     ---------------------------------------------------------
     hrp.AssemblyLinearVelocity = Vector3.zero
     hrp.AssemblyAngularVelocity = Vector3.zero
@@ -202,7 +188,7 @@ local function startFKeyAttack(targetPlayer)
         local camCF = camera.CFrame
         local lockPos = camCF.Position + camCF.LookVector * 20
         
-        -- ★★★ 강화된 BodyPosition 락 적용
+        -- ★★★ 강화된 락 적용 (BodyPosition 제외)
         strengthenBodyLock(tgtRoot, lockPos)
         
         if (myRoot.Position - tTorso.Position).Magnitude <= 30 then
@@ -317,7 +303,7 @@ local function startKickLoop()
             else
                 local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
                 
-                -- ★★★ 강화된 BodyLock 적용
+                -- ★★★ 강화된 락 적용 (BodyPosition 제외)
                 strengthenBodyLock(tHRP, targetPos)
                 
                 tHum.PlatformStand = true
@@ -354,7 +340,7 @@ local function stopKickLoop()
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
                 if v.Name == "KickAtt0" or v.Name == "KickAlign" or v.Name == "KickRot" 
-                   or v.Name == "KickBP" or v.Name == "KickBG" or v.Name == "KickBV" then
+                   or v.Name == "KickBG" or v.Name == "KickBV" then
                     v:Destroy()
                 end
             end
@@ -522,4 +508,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "BodyLock MAX / 6:4 / 1200Hz / BodyPosition 9e9 Force", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "BodyLock MAX / 6:4 / 1200Hz / BodyPosition 제거", Duration = 3})
