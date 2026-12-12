@@ -20,13 +20,27 @@ local rs = ReplicatedStorage
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Fixed)",
+    Name = "🔥 FSOF Extreme Kick Hub (Enhanced)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
     Theme = "Dark",
     ConfigurationSaving = { Enabled = false }
 })
+
+--=============================================
+-- [전역 설정 테이블]
+--=============================================
+local tbl8 = {
+    EKI = false,
+    RagdollInNK = true,
+    DeleteShurInNK = true,
+    LoopApplyMethodT = false,
+}
+local tbl9 = {
+    NKOffset = 15,
+    NKDelayMode = "Normal",
+}
 
 --=============================================
 -- [GRAB 탭] - F키 킥 그랩 (66Hz 번갈아)
@@ -96,25 +110,57 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [Kick 탭] - 블롭맨 오너 킥 (y=20, x=0 고정)
---  · Delay Mode (Normal / Faster but worse)
---  · Remove Anti-Kick
---  · Experimental Kick Improvements [BETA]
+-- [KICK 탭] - 셋오너 킥 (강화판) + 팔레트 레그돌
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
+KickTab:CreateSection("=== 셋오너 킥 (SetNetworkOwner Kick - Enhanced) ===")
+
 local selectedKickPlayer = nil
 local kickLoopRunning = false
 local kickCounter = 0
 
--- ★ 전역 플래그 (Resonance tbl8/tbl9 대응)
-getgenv().DeleteShurInNK = true            -- Remove Anti-Kick
-getgenv().EKI           = false            -- Experimental Kick Improvements
-getgenv().NKDelayMode   = "Normal"         -- "Normal" | "Faster but worse"
-local hasHiddenProp = (typeof(sethiddenproperty) == "function")
+-- [EKI 함수] - sethiddenproperty로 PhysicsRepRootPart 제어
+local function fn21(arg, arg2)
+    if not arg or not tbl8.EKI then
+        return
+    end
+    return sethiddenproperty and pcall(function()
+        sethiddenproperty(arg, "PhysicsRepRootPart", arg2)
+    end)
+end
 
---─────────────────────────────────────────────
--- 타겟 입력
---─────────────────────────────────────────────
+-- [Remove Anti-Kick] - 캐릭터에서 Sticky/Shuriken 제거
+local function removeAntiKick(char)
+    if not char or not tbl8.DeleteShurInNK then return end
+    task.spawn(function()
+        for _, v in pairs(char:GetDescendants()) do
+            if v:IsA("BasePart") then
+                local name = v.Name:lower()
+                if name:find("shuriken") or name:find("sticky") or name:find("antikick") or name:find("anti-kick") then
+                    pcall(function()
+                        rs.MenuToys.DestroyToy:FireServer(v)
+                    end)
+                end
+            end
+        end
+    end)
+end
+
+-- [Ragdoll] - 반복 래그돌
+local function applyRagdoll(char)
+    if not char or not tbl8.RagdollInNK then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        task.spawn(function()
+            pcall(function()
+                hum.PlatformStand = true
+                hum:ChangeState(Enum.HumanoidStateType.Physics)
+            end)
+        end)
+    end
+end
+
+-- [타겟 입력]
 KickTab:CreateInput({
     Name = "Add Target (타겟 닉네임 입력)",
     PlaceholderText = "예: Player1",
@@ -123,280 +169,162 @@ KickTab:CreateInput({
         if v == "" then return end
         local found = nil
         for _, p in ipairs(Players:GetPlayers()) do
-            if p.Name:lower():find(v:lower())
-               or (p.DisplayName and p.DisplayName:lower():find(v:lower())) then
+            if p.Name:lower():find(v:lower()) or (p.DisplayName and p.DisplayName:lower():find(v:lower())) then
                 found = p
                 break
             end
         end
-        if not found then
+        
+        if not found then 
             Rayfield:Notify({Title = "오류", Content = "해당 유저를 찾을 수 없습니다.", Duration = 2})
-            return
+            return 
         end
+        
         selectedKickPlayer = found
         Rayfield:Notify({Title = "타겟 설정됨", Content = found.Name .. "님이 타겟으로 설정되었습니다.", Duration = 2})
     end
 })
 
---─────────────────────────────────────────────
--- Delay Mode  (Resonance: "Delay Mode")
---─────────────────────────────────────────────
-KickTab:CreateDropdown({
-    Name = "Delay Mode",
-    Options = { "Normal", "Faster but worse" },
-    CurrentOption = "Normal",
-    Callback = function(v)
-        getgenv().NKDelayMode = v
-    end
-})
-
---─────────────────────────────────────────────
--- Remove Anti-Kick  (Resonance: "Remove Anti-Kick")
---─────────────────────────────────────────────
-local antiKickConn = nil
-
-local function purgeShurikensFrom(char)
-    if not char then return end
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") and d.Name == "StickyPart" then
-            local shuriken = d:FindFirstAncestorWhichIsA("Model")
-            if shuriken and shuriken.Name:lower():find("shuriken") then
-                pcall(function() rs.MenuToys.DestroyToy:FireServer(shuriken) end)
-            end
-        end
-    end
-end
-
-local function purgeTargetShurikens()
-    if not getgenv().DeleteShurInNK then return end
-    local target = selectedKickPlayer
-    if not target or not target.Character then return end
-
-    -- 1) 타겟 인벤토리 폴더의 슈리켄 제거
-    local inv = workspace:FindFirstChild(target.Name .. "SpawnedInToys")
-    if inv then
-        for _, c in ipairs(inv:GetChildren()) do
-            if c:IsA("Model") and c.Name:lower():find("shuriken") then
-                pcall(function() rs.MenuToys.DestroyToy:FireServer(c) end)
-            end
-        end
-    end
-
-    -- 2) 캐릭터에 붙은 슈리켄(StickyPart) 제거
-    purgeShurikensFrom(target.Character)
-end
-
-KickTab:CreateToggle({
-    Name = "Remove Anti-Kick (상대 슈리켄 제거)",
-    Default = true,
-    Callback = function(v)
-        getgenv().DeleteShurInNK = v
-        if v then
-            if not antiKickConn then
-                antiKickConn = RunService.Heartbeat:Connect(purgeTargetShurikens)
-            end
-        else
-            if antiKickConn then
-                antiKickConn:Disconnect()
-                antiKickConn = nil
-            end
-        end
-    end
-})
-
---─────────────────────────────────────────────
--- Experimental Kick Improvements [BETA]
---─────────────────────────────────────────────
-KickTab:CreateToggle({
-    Name = "Experimental Kick Improvements [BETA]",
-    Default = false,
-    Disabled = not hasHiddenProp,
-    Callback = function(v)
-        getgenv().EKI = v
-        if v and not hasHiddenProp then
-            Rayfield:Notify({
-                Title = "지원 안 됨",
-                Content = "이 익스플로잇은 sethiddenproperty를 지원하지 않습니다.",
-                Duration = 3
-            })
-        end
-    end
-})
-
---─────────────────────────────────────────────
--- ★ 킥 루프 (Delay Mode = 빈도/비율/고정법 3요소)
---─────────────────────────────────────────────
+-- [강화된 셋오너 킥 루프]
 local function startKickLoop()
     kickLoopRunning = true
     kickCounter = 0
-
     task.spawn(function()
         while kickLoopRunning do
-            if not selectedKickPlayer then break end
-
+            if not selectedKickPlayer then
+                task.wait(0.015)
+                continue
+            end
+            
             local myChar = plr.Character
-            local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
-            local tChar  = selectedKickPlayer.Character
-            local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            local tHum   = tChar and tChar:FindFirstChild("Humanoid")
-
+            local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            local tChar = selectedKickPlayer.Character
+            local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
+            local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+            
             if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
                 task.wait(0.015)
                 continue
             end
-
-            -- 거리 30 이상이면 대상 쪽으로 접근
+            
             local dist = (tHRP.Position - myHRP.Position).Magnitude
-            if dist > 30 then
+            
+            -- ★ FETCH: 거리가 33 이상이면 텔레포트
+            if dist > 33 then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
                 pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(
-                        tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
+                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
                 end)
                 task.wait(0.015)
                 continue
             end
-
-            local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-
-            -- ★ 3요소 결정 -----------------------------------------------
-            local isFast = getgenv().NKDelayMode == "Faster but worse"
-            local ekiOn  = getgenv().EKI and hasHiddenProp
-
-            -- (1) 빈도
-            local delay = isFast and 0.005 or 0.015       -- 200Hz vs 66Hz
-
-            -- (3) 고정법
-            local finalResp, finalRigidity
-            if isFast then
-                finalResp     = ekiOn and 3000 or 2000    -- 스프링(약한 고정)
-                finalRigidity = false
-            else
-                finalResp     = ekiOn and 500 or 300      -- 직접 고정
-                finalRigidity = true
-            end
-
-            -- EKI 물리 우회
-            if ekiOn then
-                pcall(function()
-                    if not tHRP.Massless then sethiddenproperty(tHRP, "Massless", true) end
-                end)
-                pcall(function() sethiddenproperty(tHRP, "CanCollide", false) end)
-                pcall(function() sethiddenproperty(tHRP, "NetworkOwnershipAuto", false) end)
-            end
-
-            -- Align 생성 또는 실시간 갱신
-            if not tHRP:FindFirstChild("KickAlign") then
+            
+            -- ★ 고정 위치: 내 머리 위 (NKOffset 조절 가능)
+            local targetPos = myHRP.Position + Vector3.new(0, tbl9.NKOffset, 0)
+            
+            -- ★ BodyPosition / BodyGyro 설정 (참조 소스 방식)
+            local kickAP = tHRP:FindFirstChild("KickAP")
+            local kickAO = tHRP:FindFirstChild("KickAO")
+            local weldHRP = tHRP:FindFirstChild("WeldHRP")
+            
+            if not kickAP or not kickAO then
+                if kickAP then kickAP:Destroy() end
+                if kickAO then kickAO:Destroy() end
+                
+                -- 기존 물리 제거
                 for _, v in pairs(tHRP:GetChildren()) do
-                    if v:IsA("BodyPosition") or v:IsA("BodyGyro")
-                       or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                    if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
                         v:Destroy()
                     end
                 end
-
-                local att0 = Instance.new("Attachment", tHRP)
-                att0.Name = "KickAtt0"
-                local att1 = Instance.new("Attachment", workspace.Terrain)
-                att1.Name = "KickAtt1"
-
-                local alignPos = Instance.new("AlignPosition")
-                alignPos.Name         = "KickAlign"
-                alignPos.Attachment0  = att0
-                alignPos.Attachment1  = att1
-                alignPos.MaxForce     = math.huge
-                alignPos.Responsiveness = finalResp
-                alignPos.RigidityEnabled = finalRigidity
-                alignPos.Parent = tHRP
-
-                local alignRot = Instance.new("AlignOrientation")
-                alignRot.Name         = "KickRot"
-                alignRot.Attachment0  = att0
-                alignRot.MaxTorque    = math.huge
-                alignRot.Responsiveness = finalResp
-                alignRot.RigidityEnabled = finalRigidity
-                alignRot.Parent = tHRP
-            else
-                local a = tHRP:FindFirstChild("KickAlign")
-                local r = tHRP:FindFirstChild("KickRot")
-                if a then
-                    if a.Responsiveness ~= finalResp then a.Responsiveness = finalResp end
-                    if a.RigidityEnabled ~= finalRigidity then a.RigidityEnabled = finalRigidity end
-                end
-                if r then
-                    if r.Responsiveness ~= finalResp then r.Responsiveness = finalResp end
-                    if r.RigidityEnabled ~= finalRigidity then r.RigidityEnabled = finalRigidity end
-                end
+                
+                kickAP = Instance.new("BodyPosition")
+                kickAP.D = 200
+                kickAP.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                kickAP.Position = targetPos
+                kickAP.Parent = tHRP
+                kickAP.Name = "KickAP"
+                
+                kickAO = Instance.new("BodyGyro")
+                kickAO.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+                kickAO.D = 200
+                kickAO.CFrame = CFrame.new()
+                kickAO.Parent = tHRP
+                kickAO.Name = "KickAO"
             end
-
-            -- 위치/자세 갱신
-            local align = tHRP:FindFirstChild("KickAlign")
-            if align and align.Attachment1 then
-                align.Attachment1.WorldPosition = targetPos
+            
+            -- WeldHRP 비활성화
+            if weldHRP then
+                weldHRP.Enabled = false
             end
-            local rot = tHRP:FindFirstChild("KickRot")
-            if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
-
+            
+            -- 위치 갱신
+            kickAP.Position = targetPos
+            
             -- 물리 제거
-            tHRP.AssemblyLinearVelocity  = Vector3.zero
+            tHRP.AssemblyLinearVelocity = Vector3.zero
             tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
-
-            -- ★ (2) 비율 -----------------------------------------------
+            
+            -- ★ EKI 적용 (PhysicsRepRootPart 설정)
+            fn21(tHRP, tHRP)
+            
+            -- ★ Remove Anti-Kick (Sticky/Shuriken 제거)
+            removeAntiKick(tChar)
+            
+            -- ★ Ragdoll 적용
+            applyRagdoll(tChar)
+            
+            -- ★ SetOwner ↔ Detroit 번갈아 호출 (66Hz)
             kickCounter = kickCounter + 1
-            if isFast then
-                -- Faster but worse: SetNetworkOwner 매 틱 (2:1)
+            if kickCounter % 2 == 0 then
                 pcall(function()
-                    rs.GrabEvents.SetNetworkOwner:FireServer(
-                        tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
+                    rs.GrabEvents.SetNetworkOwner:FireServer(tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
                 end)
-                if kickCounter % 2 == 1 then
-                    pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tHRP, CFrame.new())
-                        rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
-                    end)
-                end
             else
-                -- Normal: 1:1 교대
-                if kickCounter % 2 == 0 then
-                    pcall(function()
-                        rs.GrabEvents.SetNetworkOwner:FireServer(
-                            tHRP, CFrame.lookAt(myHRP.Position, tHRP.Position))
-                    end)
-                else
-                    pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tHRP, CFrame.new())
-                        rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
-                    end)
-                end
+                pcall(function()
+                    rs.GrabEvents.CreateGrabLine:FireServer(tHRP, CFrame.new())
+                    rs.GrabEvents.DestroyGrabLine:FireServer(tHRP)
+                end)
             end
-
-            task.wait(delay)
+            
+            -- Delay Mode 처리
+            if tbl9.NKDelayMode == "Normal" then
+                task.wait(0.015)
+            else
+                task.wait(0.005)  -- Faster but worse
+            end
         end
     end)
 end
 
 local function stopKickLoop()
     kickLoopRunning = false
+    -- 정리
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
-                if v:IsA("AlignPosition") or v:IsA("AlignOrientation")
-                   or v.Name == "KickAtt0" then
+                if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
                     v:Destroy()
                 end
             end
+            -- EKI 클리어
+            if tbl8.EKI and sethiddenproperty then
+                pcall(function()
+                    sethiddenproperty(tHRP, "PhysicsRepRootPart", nil)
+                end)
+            end
         end
     end
-    local att1 = workspace.Terrain:FindFirstChild("KickAtt1")
-    if att1 then att1:Destroy() end
 end
 
+-- [메인 토글]
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (y=20, x=0 고정)",
+    Name = "셋오너 킥 실행 (Enhanced SetOwner Kick)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -411,8 +339,78 @@ KickTab:CreateToggle({
 })
 
 --=============================================
+-- [셋오너 킥 아래 버튼들 - Remove Anti-Kick + EKI]
+--=============================================
+
+-- Remove Anti-Kick 토글
+KickTab:CreateToggle({
+    Name = "Remove Anti-Kick (안티킥 제거)",
+    Default = true,
+    Flag = "RemoveAntiKick",
+    Callback = function(v)
+        tbl8.DeleteShurInNK = v
+    end
+})
+
+-- EKI 토글
+KickTab:CreateToggle({
+    Name = "Experimental Kick Improvements [BETA]",
+    Default = false,
+    Flag = "EKI",
+    Callback = function(v)
+        if v and typeof(sethiddenproperty) ~= "function" then
+            Rayfield:Notify({Title = "오류", Content = "이 실행기는 EKI를 지원하지 않습니다.", Duration = 3})
+            return
+        end
+        tbl8.EKI = v
+        if not v and selectedKickPlayer and selectedKickPlayer.Character then
+            local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if tHRP then
+                pcall(function()
+                    sethiddenproperty(tHRP, "PhysicsRepRootPart", nil)
+                end)
+            end
+        end
+    end
+})
+
+-- Loop Ragdoll 토글
+KickTab:CreateToggle({
+    Name = "Loop Ragdoll (반복 래그돌)",
+    Default = true,
+    Flag = "LoopRagdoll",
+    Callback = function(v)
+        tbl8.RagdollInNK = v
+    end
+})
+
+-- Kick Height 슬라이더
+KickTab:CreateSlider({
+    Name = "Kick Height (킥 높이)",
+    Range = {0, 28},
+    Increment = 1,
+    Suffix = " studs",
+    Default = 15,
+    Callback = function(v)
+        tbl9.NKOffset = v
+    end
+})
+
+-- Delay Mode 드롭다운
+KickTab:CreateDropdown({
+    Name = "Delay Mode",
+    Options = {"Normal", "Faster but worse"},
+    CurrentOption = "Normal",
+    Callback = function(v)
+        tbl9.NKDelayMode = v
+    end
+})
+
+--=============================================
 -- [팔레트 레그돌 (Invis) - XOCU 완전 이식, Stepped 유지]
 --=============================================
+KickTab:CreateSection("=== 팔레트 레그돌 ===")
+
 KickTab:CreateToggle({
     Name = "Pallet Ragdoll (Invis) - 위아래 강타",
     Flag = "Ragdoll Target",
@@ -571,9 +569,9 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [나머지 필수 탭들 유지]
+-- [Settings 탭]
 --=============================================
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "66Hz / Faster 모드 + Remove Anti-Kick + EKI 탑재 완료", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "Enhanced SetOwner Kick + EKI + Remove Anti-Kick 로드 완료!", Duration = 3})
