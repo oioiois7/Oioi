@@ -126,12 +126,29 @@ KickTab:CreateInput({
     end
 })
 
+-- ★★★ 정확한 토르소 감지 헬퍼 (R15/R6 대응) ★★★
+local function getTorso(tChar, tHum, tHRP)
+    if not tChar or not tHum then return tHRP end
+    local isR15 = tHum.RigType == Enum.HumanoidRigType.R15
+    local torso
+    if isR15 then
+        -- R15: UpperTorso가 메인 토르소 (LowerTorso는 보조)
+        torso = tChar:FindFirstChild("UpperTorso")
+            or tChar:FindFirstChild("LowerTorso")
+            or tChar:FindFirstChild("Torso")
+    else
+        -- R6: Torso가 유일한 토르소
+        torso = tChar:FindFirstChild("Torso")
+            or tChar:FindFirstChild("UpperTorso")
+    end
+    -- 최종 fallback
+    return torso or tHRP
+end
+
 local function setupWholeBodyAlign(tChar)
-    -- ★★★ 몸 전체 이중 고정 세팅 ★★★
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
     if not tHRP then return nil end
     
-    -- 기존 Align 정리
     for _, part in pairs(tChar:GetChildren()) do
         if part:IsA("BasePart") then
             for _, v in pairs(part:GetChildren()) do
@@ -143,7 +160,6 @@ local function setupWholeBodyAlign(tChar)
         end
     end
     
-    -- HRP 메인 정렬 (유연 스프링)
     local hrpAtt = Instance.new("Attachment", tHRP)
     hrpAtt.Name = "KickAtt0"
     local worldAtt = Instance.new("Attachment", workspace.Terrain)
@@ -168,7 +184,6 @@ local function setupWholeBodyAlign(tChar)
     hrpRot.RigidityEnabled = false
     hrpRot.Parent = tHRP
     
-    -- 각 파츠에 보조 AlignPosition
     for _, part in pairs(tChar:GetChildren()) do
         if part:IsA("BasePart") and part ~= tHRP then
             local partAtt = Instance.new("Attachment", part)
@@ -200,10 +215,10 @@ local function startKickLoop()
         -- ★ FPS 독립 호출 파라미터
         local TARGET_HZ = 700
         local CALL_INTERVAL = 1 / TARGET_HZ
-        -- ★ SetOwner 5 : Destroy 1 (6슬롯 사이클)
-        local SETOWNER_SLOTS = 5                       -- 5/6 ≈ 583Hz
-        local DESTROY_SLOTS = 1                        -- 1/6 ≈ 117Hz
-        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 6슬롯
+        -- ★ SetOwner 5 : Destroy 2 (7슬롯 사이클)
+        local SETOWNER_SLOTS = 5                       -- 5/7 ≈ 500Hz
+        local DESTROY_SLOTS = 2                        -- 2/7 ≈ 200Hz
+        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 7슬롯
         local accumulated = 0
         local lastTime = os.clock()
         
@@ -214,9 +229,10 @@ local function startKickLoop()
             local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
             local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            local tTorso = tChar and (tChar:FindFirstChild("UpperTorso") 
-                or tChar:FindFirstChild("Torso") or tHRP)
             local tHum = tChar and tChar:FindFirstChild("Humanoid")
+            
+            -- ★★★ 정확한 토르소 감지 (R15 → UpperTorso, R6 → Torso) ★★★
+            local tTorso = getTorso(tChar, tHum, tHRP)
             
             if not (myChar and myHRP and tHRP and tTorso and tHum and tHum.Health > 0) then
                 accumulated = 0
@@ -232,6 +248,7 @@ local function startKickLoop()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
                 pcall(function()
+                    -- ★ 정확히 토르소에 SetOwner 호출
                     rs.GrabEvents.SetNetworkOwner:FireServer(
                         tTorso, CFrame.lookAt(myHRP.Position, tTorso.Position))
                 end)
@@ -280,9 +297,15 @@ local function startKickLoop()
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
             -- ★★★ FPS 독립 호출 (총 700Hz) ★★★
-            -- 5:1 → SetOwner 583Hz / Destroy 117Hz
-            -- ★ Destroy 슬롯: DestroyGrabLine 단독 호출
-            local ownerCF = CFrame.lookAt(targetPos, myHRP.Position)
+            -- 5:2 → SetOwner 500Hz / Destroy 200Hz
+            -- ★★★ ownerCF: 토르소의 현재 회전을 유지하며 targetPos에 정확히 배치 ★★★
+            --  (기존 CFrame.lookAt은 토르소를 내 쪽으로 회전시켜 부정확할 수 있었음)
+            local torsoRot = tTorso.CFrame.Rotation
+            local ownerCF = CFrame.new(targetPos) * torsoRot
+            
+            -- ★★★ Destroy 호출용: 토르소 위치 기준 정확한 CFrame ★★★
+            local destroyCF = CFrame.new(targetPos) * torsoRot
+            
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
             lastTime = now
@@ -292,12 +315,12 @@ local function startKickLoop()
                 local slotIdx = ((kickCounter - 1) % CYCLE) + 1
                 
                 if slotIdx <= SETOWNER_SLOTS then
-                    -- SetOwner 슬롯 (5/6 ≈ 583Hz)
+                    -- ★ SetOwner 슬롯 (5/7 ≈ 500Hz) — 토르소에 정확히 호출
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, ownerCF)
                     end)
                 else
-                    -- ★ Destroy 슬롯 (1/6 ≈ 117Hz) — DestroyGrabLine 단독
+                    -- ★ Destroy 슬롯 (2/7 ≈ 200Hz) — 토르소에 정확히 호출
                     pcall(function()
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
@@ -517,6 +540,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "AlignPosition + SetOwner + Destroy 이중고정 · 700Hz · 몸 전체 고정", 
+    Content = "AlignPosition + SetOwner(500Hz) + Destroy(200Hz) 이중고정 · 700Hz · 몸 전체 고정", 
     Duration = 3
 })
