@@ -126,25 +126,6 @@ KickTab:CreateInput({
     end
 })
 
--- ★★★ 정확한 토르소 감지 헬퍼 (R15/R6 대응) ★★★
-local function getTorso(tChar, tHum, tHRP)
-    if not tChar or not tHum then return tHRP end
-    local isR15 = tHum.RigType == Enum.HumanoidRigType.R15
-    local torso
-    if isR15 then
-        -- R15: UpperTorso가 메인 토르소 (LowerTorso는 보조)
-        torso = tChar:FindFirstChild("UpperTorso")
-            or tChar:FindFirstChild("LowerTorso")
-            or tChar:FindFirstChild("Torso")
-    else
-        -- R6: Torso가 유일한 토르소
-        torso = tChar:FindFirstChild("Torso")
-            or tChar:FindFirstChild("UpperTorso")
-    end
-    -- 최종 fallback
-    return torso or tHRP
-end
-
 local function setupWholeBodyAlign(tChar)
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
     if not tHRP then return nil end
@@ -229,10 +210,10 @@ local function startKickLoop()
             local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
             local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
+            -- ★ 원래 방식: UpperTorso → Torso → HRP 순 fallback
+            local tTorso = tChar and (tChar:FindFirstChild("UpperTorso") 
+                or tChar:FindFirstChild("Torso") or tHRP)
             local tHum = tChar and tChar:FindFirstChild("Humanoid")
-            
-            -- ★★★ 정확한 토르소 감지 (R15 → UpperTorso, R6 → Torso) ★★★
-            local tTorso = getTorso(tChar, tHum, tHRP)
             
             if not (myChar and myHRP and tHRP and tTorso and tHum and tHum.Health > 0) then
                 accumulated = 0
@@ -248,7 +229,6 @@ local function startKickLoop()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
                 pcall(function()
-                    -- ★ 정확히 토르소에 SetOwner 호출
                     rs.GrabEvents.SetNetworkOwner:FireServer(
                         tTorso, CFrame.lookAt(myHRP.Position, tTorso.Position))
                 end)
@@ -298,13 +278,9 @@ local function startKickLoop()
             
             -- ★★★ FPS 독립 호출 (총 700Hz) ★★★
             -- 5:2 → SetOwner 500Hz / Destroy 200Hz
-            -- ★★★ ownerCF: 토르소의 현재 회전을 유지하며 targetPos에 정확히 배치 ★★★
-            --  (기존 CFrame.lookAt은 토르소를 내 쪽으로 회전시켜 부정확할 수 있었음)
+            -- ★ ownerCF: 토르소 회전 유지 + 위치만 targetPos로 정확 이동
             local torsoRot = tTorso.CFrame.Rotation
             local ownerCF = CFrame.new(targetPos) * torsoRot
-            
-            -- ★★★ Destroy 호출용: 토르소 위치 기준 정확한 CFrame ★★★
-            local destroyCF = CFrame.new(targetPos) * torsoRot
             
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
@@ -350,7 +326,7 @@ local function stopKickLoop()
             end
         end
         for _, v in pairs(workspace.Terrain:GetChildren()) do
-            if v:IsA("Attachment") and (v.Name == "KickAtt1" or v.Name:find("PartTarget_")) then
+            if v:IsA("Attachment") and (v.Name == "KickAtt1" or v.Name:Find("PartTarget_")) then
                 v:Destroy()
             end
         end
