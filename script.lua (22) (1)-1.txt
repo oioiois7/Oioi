@@ -96,7 +96,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (SetOwner450Hz:디스로이트150Hz · 600Hz · FPS 독립)
+-- [KICK 탭] - 블롭맨 오너 킥 (SetOwner480Hz:디트로이트120Hz · 600Hz · 몸 전체 고정)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -134,10 +134,10 @@ local function startKickLoop()
         -- ★ FPS 독립 호출 파라미터
         local TARGET_HZ = 600                          -- 총 슬롯 속도 600Hz
         local CALL_INTERVAL = 1 / TARGET_HZ            -- 슬롯 1회당 시간(초)
-        -- ★ SetOwner 450Hz / 디스로이트 150Hz (3:1 비율, 4슬롯 사이클)
-        local SETOWNER_SLOTS = 3                       -- 3/4 = 75% ≈ 450Hz
-        local DESTROY_SLOTS = 1                        -- 1/4 = 25% ≈ 150Hz
-        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 4슬롯 사이클
+        -- ★ SetOwner 480Hz / 디트로이트 120Hz (4:1 비율, 5슬롯 사이클)
+        local SETOWNER_SLOTS = 4                       -- 4/5 = 80% ≈ 480Hz
+        local DESTROY_SLOTS = 1                        -- 1/5 = 20% ≈ 120Hz
+        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 5슬롯 사이클
         local accumulated = 0
         local lastTime = os.clock()
         
@@ -219,14 +219,21 @@ local function startKickLoop()
             local rot = tHRP:FindFirstChild("KickRot")
             if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
             
-            -- 물리 고정
-            tHRP.AssemblyLinearVelocity = Vector3.zero
-            tHRP.AssemblyAngularVelocity = Vector3.zero
+            -- ★★★ 몸 전체 고정: 모든 BasePart velocity=0 + CanCollide=false ★★★
+            -- HRP 뿐 아니라 머리/팔/다리/토르소 등 전신을 매 프레임 물리적으로 동결
+            for _, v in pairs(tChar:GetChildren()) do
+                if v:IsA("BasePart") then
+                    v.AssemblyLinearVelocity = Vector3.zero
+                    v.AssemblyAngularVelocity = Vector3.zero
+                    v.CanCollide = false
+                end
+            end
+            
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
             -- ★★★ FPS 독립 호출 (총 600Hz 유지) ★★★
-            -- 4슬롯 사이클: SetOwner 3회(450Hz) / 디스로이트 1회(150Hz)
+            -- 5슬롯 사이클: SetOwner 4회(480Hz) / 디트로이트 1회(120Hz)
             local ownerCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
@@ -237,12 +244,12 @@ local function startKickLoop()
                 local slotIdx = ((kickCounter - 1) % CYCLE) + 1
                 
                 if slotIdx <= SETOWNER_SLOTS then
-                    -- SetOwner 슬롯 (3/4 = 75% ≈ 450Hz)
+                    -- SetOwner 슬롯 (4/5 = 80% ≈ 480Hz)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, ownerCF)
                     end)
                 else
-                    -- 디스로이트 슬롯 (1/4 = 25% ≈ 150Hz)
+                    -- 디트로이트 슬롯 (1/5 = 20% ≈ 120Hz)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -261,7 +268,8 @@ end
 local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
-        local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local tChar = selectedKickPlayer.Character
+        local tHRP = tChar:FindFirstChild("HumanoidRootPart")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
                 if v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
@@ -269,11 +277,17 @@ local function stopKickLoop()
                 end
             end
         end
+        -- ★ CanCollide 복원 (몸 전체 고정 해제)
+        for _, v in pairs(tChar:GetChildren()) do
+            if v:IsA("BasePart") then
+                v.CanCollide = true
+            end
+        end
     end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner450:디스로이트150 · 600Hz FPS독립 · 몸통정조준)",
+    Name = "블롭맨 오너 킥 (SetOwner480:디트로이트120 · 600Hz · 몸 전체 고정)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -455,6 +469,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "SetOwner450:디스로이트150 · 600Hz FPS독립 · 몸통정조준 (R6/R15 자동)", 
+    Content = "SetOwner480:디트로이트120 · 600Hz FPS독립 · 몸 전체 고정 (R6/R15 자동)", 
     Duration = 3
 })
