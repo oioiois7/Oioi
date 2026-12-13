@@ -96,7 +96,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (SetOwner5:Detroit2 · 600Hz · FPS 독립)
+-- [KICK 탭] - 블롭맨 오너 킥 (SetOwner370Hz:디스로이트230Hz · 600Hz · FPS 독립)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -132,11 +132,13 @@ local function startKickLoop()
     kickCounter = 0
     task.spawn(function()
         -- ★ FPS 독립 호출 파라미터
-        local TARGET_HZ = 600                        -- 총 슬롯 속도 600Hz
-        local CALL_INTERVAL = 1 / TARGET_HZ          -- 슬롯 1회당 시간(초)
-        local SETOWNER_SLOTS = 5                     -- 사이클 내 SetOwner 슬롯 수
-        local DETROIT_SLOTS = 2                      -- 사이클 내 Detroit 슬롯 수
-        local CYCLE = SETOWNER_SLOTS + DETROIT_SLOTS -- 7슬롯 사이클
+        local TARGET_HZ = 600                          -- 총 슬롯 속도 600Hz
+        local CALL_INTERVAL = 1 / TARGET_HZ            -- 슬롯 1회당 시간(초)
+        -- ★ SetOwner 370Hz / 디스로이트 230Hz 비율 (60슬롯 사이클)
+        --   → 370:230 = 37:23 = 60슬롯
+        local SETOWNER_SLOTS = 37                      -- 37/60 ≈ 370Hz
+        local DESTROY_SLOTS = 23                       -- 23/60 ≈ 230Hz
+        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 60슬롯 사이클
         local accumulated = 0
         local lastTime = os.clock()
         
@@ -224,27 +226,30 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            -- ★★★ FPS 독립 호출 ★★★
-            -- os.clock() 누적시간 기반으로 프레임당 필요한 슬롯 수를 계산하여
-            -- 서버/클라 FPS가 몇이든 총 600Hz 유지.
-            -- 5:2 비율 → SetOwner 5슬롯 / Detroit 2슬롯 (7슬롯 사이클)
+            -- ★★★ FPS 독립 호출 (총 600Hz 유지) ★★★
+            -- 60슬롯 사이클 내 SetOwner 37회(370Hz) / 디스로이트 23회(230Hz)
+            -- Bresenham 분배로 슬롯에 고르게 분산 (몰아치기 방지)
             local ownerCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
             lastTime = now
             
-            -- 누적된 시간만큼 슬롯 소비 (프레임당 여러 번 호출될 수 있음)
             while accumulated >= CALL_INTERVAL do
                 kickCounter = kickCounter + 1
-                local cyclePos = ((kickCounter - 1) % CYCLE) + 1
+                local slotIdx = ((kickCounter - 1) % CYCLE) + 1
                 
-                if cyclePos <= SETOWNER_SLOTS then
-                    -- SetOwner 슬롯 (5/7 ≈ 428.6Hz)
+                -- Bresenham 분배: 60슬롯에 37:23 비율을 고르게 배치
+                local isSetOwnerSlot = 
+                    math.floor(slotIdx * SETOWNER_SLOTS / CYCLE)
+                    > math.floor((slotIdx - 1) * SETOWNER_SLOTS / CYCLE)
+                
+                if isSetOwnerSlot then
+                    -- SetOwner 슬롯 (37/60 ≈ 370Hz)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, ownerCF)
                     end)
                 else
-                    -- Detroit 슬롯 (2/7 ≈ 171.4Hz)
+                    -- 디스로이트 슬롯 (23/60 ≈ 230Hz)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -275,7 +280,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner5:Detroit2 · 600Hz FPS독립 · 몸통정조준)",
+    Name = "블롭맨 오너 킥 (SetOwner370:디스로이트230 · 600Hz FPS독립 · 몸통정조준)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -457,6 +462,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "SetOwner5:Detroit2 · 600Hz FPS독립 · 몸통정조준 (R6/R15 자동)", 
+    Content = "SetOwner370:디스로이트230 · 600Hz FPS독립 · 몸통정조준 (R6/R15 자동)", 
     Duration = 3
 })
