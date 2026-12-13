@@ -127,9 +127,11 @@ KickTab:CreateInput({
 })
 
 local function setupWholeBodyAlign(tChar)
+    -- ★★★ 몸 전체 이중 고정 세팅 ★★★
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
     if not tHRP then return nil end
     
+    -- 기존 Align 정리
     for _, part in pairs(tChar:GetChildren()) do
         if part:IsA("BasePart") then
             for _, v in pairs(part:GetChildren()) do
@@ -141,6 +143,7 @@ local function setupWholeBodyAlign(tChar)
         end
     end
     
+    -- HRP 메인 정렬 (유연 스프링)
     local hrpAtt = Instance.new("Attachment", tHRP)
     hrpAtt.Name = "KickAtt0"
     local worldAtt = Instance.new("Attachment", workspace.Terrain)
@@ -165,6 +168,7 @@ local function setupWholeBodyAlign(tChar)
     hrpRot.RigidityEnabled = false
     hrpRot.Parent = tHRP
     
+    -- 각 파츠에 보조 AlignPosition
     for _, part in pairs(tChar:GetChildren()) do
         if part:IsA("BasePart") and part ~= tHRP then
             local partAtt = Instance.new("Attachment", part)
@@ -210,7 +214,6 @@ local function startKickLoop()
             local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
             local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            -- ★ 원래 방식: UpperTorso → Torso → HRP 순 fallback
             local tTorso = tChar and (tChar:FindFirstChild("UpperTorso") 
                 or tChar:FindFirstChild("Torso") or tHRP)
             local tHum = tChar and tChar:FindFirstChild("Humanoid")
@@ -278,10 +281,8 @@ local function startKickLoop()
             
             -- ★★★ FPS 독립 호출 (총 700Hz) ★★★
             -- 5:2 → SetOwner 500Hz / Destroy 200Hz
-            -- ★ ownerCF: 토르소 회전 유지 + 위치만 targetPos로 정확 이동
-            local torsoRot = tTorso.CFrame.Rotation
-            local ownerCF = CFrame.new(targetPos) * torsoRot
-            
+            -- ★ Destroy 슬롯: DestroyGrabLine 단독 호출
+            local ownerCF = CFrame.lookAt(targetPos, myHRP.Position)
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
             lastTime = now
@@ -291,12 +292,12 @@ local function startKickLoop()
                 local slotIdx = ((kickCounter - 1) % CYCLE) + 1
                 
                 if slotIdx <= SETOWNER_SLOTS then
-                    -- ★ SetOwner 슬롯 (5/7 ≈ 500Hz) — 토르소에 정확히 호출
+                    -- SetOwner 슬롯 (5/7 ≈ 500Hz)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, ownerCF)
                     end)
                 else
-                    -- ★ Destroy 슬롯 (2/7 ≈ 200Hz) — 토르소에 정확히 호출
+                    -- ★ Destroy 슬롯 (2/7 ≈ 200Hz) — DestroyGrabLine 단독
                     pcall(function()
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
@@ -326,7 +327,7 @@ local function stopKickLoop()
             end
         end
         for _, v in pairs(workspace.Terrain:GetChildren()) do
-            if v:IsA("Attachment") and (v.Name == "KickAtt1" or v.Name:Find("PartTarget_")) then
+            if v:IsA("Attachment") and (v.Name == "KickAtt1" or v.Name:find("PartTarget_")) then
                 v:Destroy()
             end
         end
@@ -516,6 +517,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "AlignPosition + SetOwner(500Hz) + Destroy(200Hz) 이중고정 · 700Hz · 몸 전체 고정", 
+    Content = "SetOwner5:Destroy2 · 700Hz · 몸 전체 고정", 
     Duration = 3
 })
