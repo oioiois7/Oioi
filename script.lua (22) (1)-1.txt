@@ -96,7 +96,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (SetOwner583Hz:디트로이트117Hz · 700Hz · 몸 전체 고정)
+-- [KICK 탭] - 블롭맨 오너 킥 (SetOwner583:디트로이트117 · 700Hz · 빠른 리프팅 + 유연 고정)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -132,12 +132,11 @@ local function startKickLoop()
     kickCounter = 0
     task.spawn(function()
         -- ★ FPS 독립 호출 파라미터
-        local TARGET_HZ = 700                          -- ★ 총 슬롯 속도 700Hz (600 → 700 상향)
-        local CALL_INTERVAL = 1 / TARGET_HZ            -- 슬롯 1회당 시간(초)
-        -- ★ SetOwner 583Hz / 디트로이트 117Hz (5:1 비율, 6슬롯 사이클)
-        local SETOWNER_SLOTS = 5                       -- 5/6 ≈ 83.3% ≈ 583Hz
-        local DESTROY_SLOTS = 1                        -- 1/6 ≈ 16.7% ≈ 117Hz
-        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 6슬롯 사이클
+        local TARGET_HZ = 700
+        local CALL_INTERVAL = 1 / TARGET_HZ
+        local SETOWNER_SLOTS = 5
+        local DESTROY_SLOTS = 1
+        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS
         local accumulated = 0
         local lastTime = os.clock()
         
@@ -148,13 +147,11 @@ local function startKickLoop()
             local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
             local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            -- ★ 몸통(토르소) 정확 참조 (R15 → UpperTorso, R6 → Torso)
             local tTorso = tChar and (tChar:FindFirstChild("UpperTorso") 
                 or tChar:FindFirstChild("Torso") or tHRP)
             local tHum = tChar and tChar:FindFirstChild("Humanoid")
             
             if not (myChar and myHRP and tHRP and tTorso and tHum and tHum.Health > 0) then
-                -- 상태 리셋: 다음 진입 시 버스트 방지
                 accumulated = 0
                 lastTime = os.clock()
                 task.wait(0.015)
@@ -163,7 +160,6 @@ local function startKickLoop()
             
             local dist = (tHRP.Position - myHRP.Position).Magnitude
             
-            -- 거리 30 이상: 토르소로 SetOwner 1회 + 자신 텔레포트
             if dist > 30 then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
@@ -178,10 +174,10 @@ local function startKickLoop()
                 continue
             end
             
-            -- ★ 고정 위치: 내 머리 바로 위 20스터드 (x=0, y=20)
+            -- ★ 고정 위치: 내 머리 위 y=20
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
             
-            -- ★ AlignPosition / AlignOrientation (최초 1회 생성)
+            -- ★ AlignPosition / AlignOrientation 생성 (유연 고정)
             if not tHRP:FindFirstChild("KickAlign") then
                 for _, v in pairs(tHRP:GetChildren()) do
                     if v:IsA("BodyPosition") or v:IsA("BodyGyro") 
@@ -193,25 +189,29 @@ local function startKickLoop()
                 local att0 = Instance.new("Attachment", tHRP); att0.Name = "KickAtt0"
                 local att1 = Instance.new("Attachment", workspace.Terrain); att1.Name = "KickAtt1"
                 
+                -- ★★★ 유연 고정: RigidityEnabled=false + Responsiveness 낮춤 ★★★
+                --  RigidityEnabled=true  → 완전 강체 (뻣뻣, 순간이동식 스냅)
+                --  RigidityEnabled=false → 스프링 물리 (유연, 부드러운 추적)
                 local alignPos = Instance.new("AlignPosition")
                 alignPos.Name = "KickAlign"
                 alignPos.Attachment0 = att0
                 alignPos.Attachment1 = att1
                 alignPos.MaxForce = math.huge
-                alignPos.Responsiveness = 300
-                alignPos.RigidityEnabled = true
+                alignPos.MaxVelocity = math.huge           -- 속도 제한 없음 (빠른 복귀)
+                alignPos.Responsiveness = 120              -- ★ 300 → 120 (더 부드러운 스프링)
+                alignPos.RigidityEnabled = false           -- ★ true → false (유연)
+                alignPos.ApplyAtCenterOfMass = true
                 alignPos.Parent = tHRP
                 
                 local alignRot = Instance.new("AlignOrientation")
                 alignRot.Name = "KickRot"
                 alignRot.Attachment0 = att0
                 alignRot.MaxTorque = math.huge
-                alignRot.Responsiveness = 300
-                alignRot.RigidityEnabled = true
+                alignRot.Responsiveness = 120              -- ★ 더 부드러운 회전
+                alignRot.RigidityEnabled = false           -- ★ 유연
                 alignRot.Parent = tHRP
             end
             
-            -- 위치/회전 갱신
             local align = tHRP:FindFirstChild("KickAlign")
             if align and align.Attachment1 then
                 align.Attachment1.WorldPosition = targetPos
@@ -219,21 +219,25 @@ local function startKickLoop()
             local rot = tHRP:FindFirstChild("KickRot")
             if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
             
-            -- ★★★ 몸 전체 고정: 모든 BasePart velocity=0 + CanCollide=false ★★★
+            -- ★★★ 몸 전체 고정 (부드럽게) ★★★
             for _, v in pairs(tChar:GetChildren()) do
                 if v:IsA("BasePart") then
-                    v.AssemblyLinearVelocity = Vector3.zero
-                    v.AssemblyAngularVelocity = Vector3.zero
-                    v.CanCollide = false
+                    v.AssemblyAngularVelocity = Vector3.zero   -- 회전만 강제 0
+                    v.CanCollide = false                       -- 충돌 차단
+                    -- ★ AssemblyLinearVelocity는 0으로 강제하지 않음
+                    --   → AlignPosition이 자연스럽게 위치를 당기도록 유연성 확보
                 end
             end
             
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            -- ★★★ FPS 독립 호출 (총 700Hz 유지) ★★★
-            -- 6슬롯 사이클: SetOwner 5회(583Hz) / 디트로이트 1회(117Hz)
-            local ownerCF = CFrame.lookAt(myHRP.Position, tTorso.Position)
+            -- ★★★ FPS 독립 호출 (총 700Hz) ★★★
+            -- ★★★ ownerCF를 targetPos 기준으로 변경 → SetOwner가 직접 y=20으로 끌어올림 ★★★
+            --  기존: CFrame.lookAt(myHRP.Position, ...) → 내 몸 기준 (AlignPosition이 y=20 담당)
+            --  변경: CFrame.lookAt(targetPos, myHRP.Position) → 매 호출마다 y=20으로 강제 리프팅
+            --  → 583Hz로 서버에 "y=20 위치"를 계속 전송하므로 리프팅 속도 극대화
+            local ownerCF = CFrame.lookAt(targetPos, myHRP.Position)
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
             lastTime = now
@@ -243,12 +247,10 @@ local function startKickLoop()
                 local slotIdx = ((kickCounter - 1) % CYCLE) + 1
                 
                 if slotIdx <= SETOWNER_SLOTS then
-                    -- SetOwner 슬롯 (5/6 ≈ 83.3% ≈ 583Hz)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, ownerCF)
                     end)
                 else
-                    -- 디트로이트 슬롯 (1/6 ≈ 16.7% ≈ 117Hz)
                     pcall(function()
                         rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
@@ -258,7 +260,6 @@ local function startKickLoop()
                 accumulated = accumulated - CALL_INTERVAL
             end
             
-            -- 한 프레임 대기 (FPS 독립성은 위 accumulated 로직이 보장)
             RunService.Heartbeat:Wait()
         end
     end)
@@ -276,7 +277,6 @@ local function stopKickLoop()
                 end
             end
         end
-        -- ★ CanCollide 복원 (몸 전체 고정 해제)
         for _, v in pairs(tChar:GetChildren()) do
             if v:IsA("BasePart") then
                 v.CanCollide = true
@@ -286,7 +286,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner583:디트로이트117 · 700Hz · 몸 전체 고정)",
+    Name = "블롭맨 오너 킥 (SetOwner583:디트로이트117 · 700Hz · 빠른리프팅 + 유연고정)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -468,6 +468,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "SetOwner583:디트로이트117 · 700Hz FPS독립 · 몸 전체 고정 (R6/R15 자동)", 
+    Content = "SetOwner583:디트로이트117 · 700Hz · 빠른 리프팅 + 유연 고정", 
     Duration = 3
 })
