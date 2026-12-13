@@ -29,7 +29,7 @@ local Window = Rayfield:CreateWindow({
 })
 
 --=============================================
--- [GRAB 탭] - F키 킥 그랩 (66Hz 번갈아)
+-- [GRAB 탭]
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
 GrabTab:CreateSection("=== 킥 그랩 (속도/고정력 최상) ===")
@@ -126,6 +126,37 @@ KickTab:CreateInput({
     end
 })
 
+-- ★★★ 액세서리 Handle을 Head에 WeldConstraint로 강결합 ★★★
+-- HRP가 아니라 Head에 붙여야 시각적으로 안 떨어짐
+-- (액세서리는 원래 Head 위치 기준이므로 HRP에 붙이면 어긋남)
+local function pinAccessoriesToHead(tChar)
+    local head = tChar:FindFirstChild("Head")
+    if not head then return end
+    for _, v in pairs(tChar:GetDescendants()) do
+        if v:IsA("Accessory") or v:IsA("Hat") then
+            local handle = v:FindFirstChild("Handle")
+            if handle and handle:IsA("BasePart") then
+                -- 기존 물리 Weld / AccessoryWeld 제거
+                for _, w in pairs(handle:GetChildren()) do
+                    if w:IsA("Weld") or w:IsA("WeldConstraint") or w:IsA("Motor6D") then
+                        w:Destroy()
+                    end
+                end
+                -- Head에 강체 WeldConstraint로 직접 결합
+                local pin = Instance.new("WeldConstraint")
+                pin.Name = "AccessoryPin"
+                pin.Part0 = head     -- ★ HRP가 아닌 Head!
+                pin.Part1 = handle
+                pin.Parent = handle
+                
+                handle.CanCollide = false
+                handle.CanQuery = false
+                handle.Massless = true
+            end
+        end
+    end
+end
+
 -- ★★★ 강체 고정 세팅 (유연성 제거) ★★★
 local function setupRigidAlign(tChar)
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
@@ -143,7 +174,10 @@ local function setupRigidAlign(tChar)
         end
     end
     
-    -- HRP 메인 정렬 - 강체 (Responsiveness 없음, RigidityEnabled=true)
+    -- ★★★ 액세서리 Handle을 Head에 강결합 ★★★
+    pinAccessoriesToHead(tChar)
+    
+    -- HRP 메인 정렬 - 강체 모드
     local hrpAtt = Instance.new("Attachment", tHRP)
     hrpAtt.Name = "KickAtt0"
     local worldAtt = Instance.new("Attachment", workspace.Terrain)
@@ -155,7 +189,7 @@ local function setupRigidAlign(tChar)
     hrpPos.Attachment1 = worldAtt
     hrpPos.MaxForce = math.huge
     hrpPos.MaxVelocity = math.huge
-    hrpPos.RigidityEnabled = true        -- ★ 강체 (유연성 제거)
+    hrpPos.RigidityEnabled = true        -- ★ 강체
     hrpPos.ApplyAtCenterOfMass = false
     hrpPos.Parent = tHRP
     
@@ -163,11 +197,8 @@ local function setupRigidAlign(tChar)
     hrpRot.Name = "KickRot"
     hrpRot.Attachment0 = hrpAtt
     hrpRot.MaxTorque = math.huge
-    hrpRot.RigidityEnabled = true        -- ★ 강체 (유연성 제거)
+    hrpRot.RigidityEnabled = true        -- ★ 강체
     hrpRot.Parent = tHRP
-    
-    -- ★★★ 파츠별 보조 AlignPosition 없음 ★★★
-    -- (파츠들은 원래 Weld/Motor6D로 HRP에 붙어있음 → 강체 어셈블리로 자연스럽게 따라옴)
     
     return {hrpPos = hrpPos, hrpRot = hrpRot, hrpAtt = hrpAtt, worldAtt = worldAtt}
 end
@@ -228,7 +259,7 @@ local function startKickLoop()
                 setupRigidAlign(tChar)
             end
             
-            -- ★ HRP AlignPosition / AlignOrientation 갱신 (파츠별 갱신 없음)
+            -- HRP AlignPosition / AlignOrientation 갱신
             local align = tHRP:FindFirstChild("KickAlign")
             if align and align.Attachment1 then
                 align.Attachment1.WorldPosition = targetPos
@@ -236,7 +267,7 @@ local function startKickLoop()
             local rot = tHRP:FindFirstChild("KickRot")
             if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
             
-            -- ★★★ 몸 전체 물리 제어 (회전만 0, 어셈블리로 묶여있어 선속도는 HRP 따라감) ★★★
+            -- 몸 전체 물리 제어
             for _, v in pairs(tChar:GetDescendants()) do
                 if v:IsA("BasePart") then
                     v.AssemblyAngularVelocity = Vector3.zero
@@ -244,8 +275,9 @@ local function startKickLoop()
                 end
             end
             
+            -- ★★★ ChangeState(Physics) 완전 제거 ★★★
+            -- PlatformStand만 사용 → Humanoid 살아있음 → Died 이벤트 미발화
             tHum.PlatformStand = true
-            tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
             -- ★★★ FPS 독립 호출 (총 700Hz) ★★★
             local ownerCF = CFrame.lookAt(targetPos, myHRP.Position)
@@ -283,7 +315,8 @@ local function stopKickLoop()
             if part:IsA("BasePart") then
                 for _, v in pairs(part:GetChildren()) do
                     if v:IsA("AlignPosition") or v:IsA("AlignOrientation") 
-                       or v:IsA("Attachment") then
+                       or v:IsA("Attachment") 
+                       or (v:IsA("WeldConstraint") and v.Name == "AccessoryPin") then
                         v:Destroy()
                     end
                 end
@@ -299,7 +332,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (강체고정 · SetOwner500Hz+Destroy200Hz · 700Hz)",
+    Name = "블롭맨 오너 킥 (강체고정 + 액세서리 Head결합 · SetOwner500+Destroy200 · 700Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -314,7 +347,7 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [팔레트 레그돌 (Invis) - XOCU 완전 이식, Stepped 유지]
+-- [팔레트 레그돌 (Invis)]
 --=============================================
 KickTab:CreateToggle({
     Name = "Pallet Ragdoll (Invis) - 위아래 강타",
@@ -474,13 +507,13 @@ KickTab:CreateToggle({
 })
 
 --=============================================
--- [나머지 필수 탭들 유지]
+-- [설정]
 --=============================================
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "강체고정 (유연성 제거) · SetOwner5:Destroy2 · 700Hz", 
+    Content = "액세서리 Head결합 + ChangeState제거 · 700Hz", 
     Duration = 3
 })
