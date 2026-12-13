@@ -69,7 +69,6 @@ local function startFKeyAttack(targetPlayer)
                 end)
             else
                 pcall(function()
-                    rs.GrabEvents.CreateGrabLine:FireServer(tgtRoot, CFrame.new())
                     rs.GrabEvents.DestroyGrabLine:FireServer(tgtRoot)
                 end)
             end
@@ -96,7 +95,7 @@ GrabTab:CreateKeybind({
 })
 
 --=============================================
--- [KICK 탭] - 블롭맨 오너 킥 (AlignPosition + SetOwner 이중 고정 · 몸 전체)
+-- [KICK 탭] - 블롭맨 오너 킥 (AlignPosition + SetOwner + Destroy 이중 고정)
 --=============================================
 local KickTab = Window:CreateTab("Kick (블롭맨 & 판자)", nil)
 local selectedKickPlayer = nil
@@ -129,8 +128,6 @@ KickTab:CreateInput({
 
 local function setupWholeBodyAlign(tChar)
     -- ★★★ 몸 전체 이중 고정 세팅 ★★★
-    -- 1) HRP: AlignPosition + AlignOrientation (메인 위치/회전 앵커)
-    -- 2) 모든 BasePart: 개별 AlignPosition(약한 힘) + CanCollide=false (보조 고정)
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
     if not tHRP then return nil end
     
@@ -171,23 +168,22 @@ local function setupWholeBodyAlign(tChar)
     hrpRot.RigidityEnabled = false
     hrpRot.Parent = tHRP
     
-    -- ★ 각 파츠에 보조 AlignPosition (HRP를 따라오게 하되 미세 유연성 부여)
+    -- 각 파츠에 보조 AlignPosition
     for _, part in pairs(tChar:GetChildren()) do
         if part:IsA("BasePart") and part ~= tHRP then
             local partAtt = Instance.new("Attachment", part)
             partAtt.Name = "PartAtt"
             
-            -- 보조 AlignPosition: HRP의 Attachment1(월드) 위치를 따름
+            local partTarget = Instance.new("Attachment", workspace.Terrain)
+            partTarget.Name = "PartTarget_" .. part.Name
+            
             local partAlign = Instance.new("AlignPosition")
             partAlign.Name = "PartAlign"
             partAlign.Attachment0 = partAtt
-            -- Attachment1은 매 프레임 갱신 필요 (HRP 위치 기준 오프셋)
-            local partTarget = Instance.new("Attachment", workspace.Terrain)
-            partTarget.Name = "PartTarget_" .. part.Name
             partAlign.Attachment1 = partTarget
-            partAlign.MaxForce = 50000           -- 보조 고정 (약한 힘)
+            partAlign.MaxForce = 50000
             partAlign.MaxVelocity = math.huge
-            partAlign.Responsiveness = 150       -- HRP보다 느린 스프링 = 약간의 유연성
+            partAlign.Responsiveness = 150
             partAlign.RigidityEnabled = false
             partAlign.ApplyAtCenterOfMass = false
             partAlign.Parent = part
@@ -204,9 +200,10 @@ local function startKickLoop()
         -- ★ FPS 독립 호출 파라미터
         local TARGET_HZ = 700
         local CALL_INTERVAL = 1 / TARGET_HZ
-        local SETOWNER_SLOTS = 5
-        local DESTROY_SLOTS = 1
-        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS
+        -- ★ SetOwner 5 : Destroy 1 (6슬롯 사이클)
+        local SETOWNER_SLOTS = 5                       -- 5/6 ≈ 583Hz
+        local DESTROY_SLOTS = 1                        -- 1/6 ≈ 117Hz
+        local CYCLE = SETOWNER_SLOTS + DESTROY_SLOTS   -- 6슬롯
         local accumulated = 0
         local lastTime = os.clock()
         
@@ -260,12 +257,11 @@ local function startKickLoop()
             local rot = tHRP:FindFirstChild("KickRot")
             if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
             
-            -- ★ 2차: 각 파츠 보조 AlignPosition 타겟을 HRP 기준 오프셋으로 갱신
+            -- ★ 2차: 각 파츠 보조 AlignPosition 타겟 갱신
             for _, part in pairs(tChar:GetChildren()) do
                 if part:IsA("BasePart") and part ~= tHRP then
                     local partAlign = part:FindFirstChild("PartAlign")
                     if partAlign and partAlign.Attachment1 then
-                        -- HRP의 CFrame 기준으로 파츠 원래 상대 위치 유지
                         local offset = tHRP.CFrame:ToObjectSpace(part.CFrame)
                         partAlign.Attachment1.WorldPosition = targetPos + (tHRP.CFrame:ToWorldSpace(offset).Position - tHRP.Position)
                     end
@@ -283,9 +279,9 @@ local function startKickLoop()
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             
-            -- ★★★ FPS 독립 SetOwner 호출 (총 700Hz) ★★★
-            -- ownerCF: 매 호출이 y=20 위치를 지시 → 빠른 리프팅
-            -- SetOwner는 HRP에 호출되지만 전체 assembly에 적용됨
+            -- ★★★ FPS 독립 호출 (총 700Hz) ★★★
+            -- 5:1 → SetOwner 583Hz / Destroy 117Hz
+            -- ★ Destroy 슬롯: DestroyGrabLine 단독 호출
             local ownerCF = CFrame.lookAt(targetPos, myHRP.Position)
             local now = os.clock()
             accumulated = accumulated + (now - lastTime)
@@ -296,15 +292,13 @@ local function startKickLoop()
                 local slotIdx = ((kickCounter - 1) % CYCLE) + 1
                 
                 if slotIdx <= SETOWNER_SLOTS then
-                    -- SetOwner 슬롯 (5/6 ≈ 83.3% ≈ 583Hz)
-                    -- HRP에 호출 → 어셈블리 전체 네트워크 권한 장악
+                    -- SetOwner 슬롯 (5/6 ≈ 583Hz)
                     pcall(function()
                         rs.GrabEvents.SetNetworkOwner:FireServer(tTorso, ownerCF)
                     end)
                 else
-                    -- 디트로이트 슬롯 (1/6 ≈ 16.7% ≈ 117Hz)
+                    -- ★ Destroy 슬롯 (1/6 ≈ 117Hz) — DestroyGrabLine 단독
                     pcall(function()
-                        rs.GrabEvents.CreateGrabLine:FireServer(tTorso, CFrame.new())
                         rs.GrabEvents.DestroyGrabLine:FireServer(tTorso)
                     end)
                 end
@@ -321,7 +315,6 @@ local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
         local tChar = selectedKickPlayer.Character
-        -- 몸 전체 Align 정리
         for _, part in pairs(tChar:GetChildren()) do
             if part:IsA("BasePart") then
                 for _, v in pairs(part:GetChildren()) do
@@ -333,7 +326,6 @@ local function stopKickLoop()
                 part.CanCollide = true
             end
         end
-        -- 월드 쪽 Attachment 정리
         for _, v in pairs(workspace.Terrain:GetChildren()) do
             if v:IsA("Attachment") and (v.Name == "KickAtt1" or v.Name:find("PartTarget_")) then
                 v:Destroy()
@@ -343,7 +335,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (AlignPosition + SetOwner 이중고정 · 700Hz · 몸 전체)",
+    Name = "블롭맨 오너 킥 (AlignPosition + SetOwner + Destroy 이중고정 · 700Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -525,6 +517,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료", 
-    Content = "AlignPosition + SetOwner 이중고정 · 700Hz · 몸 전체 고정", 
+    Content = "AlignPosition + SetOwner + Destroy 이중고정 · 700Hz · 몸 전체 고정", 
     Duration = 3
 })
