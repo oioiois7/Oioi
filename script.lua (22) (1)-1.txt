@@ -55,7 +55,7 @@ local function startFKeyAttack(targetPlayer)
     fAttackTarget = targetPlayer
     fFireLoopRunning = true
 
-    -- 물리 루프 (전신 고정 강화)
+    -- 물리 루프 (전신 고정: 전 파트 속도/각속도 zeroing)
     fAttackConnection = RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
 
@@ -66,13 +66,7 @@ local function startFKeyAttack(targetPlayer)
 
         if not myRoot or not tgtRoot or not tgtChar then return end
 
-        local camCF = camera.CFrame
-        local targetCF = CFrame.new(camCF.Position + camCF.LookVector * 20)
-
-        -- ★ HRP CFrame 강제 스냅
-        pcall(function() tgtRoot.CFrame = targetCF end)
-
-        -- ★ 전신 모든 파트 속도/각속도 제거 (관성 flail 차단)
+        -- ★ 전신 모든 파트 속도/각속도 제거
         for _, p in ipairs(tgtChar:GetDescendants()) do
             if p:IsA("BasePart") then
                 p.AssemblyLinearVelocity = Vector3.zero
@@ -84,9 +78,12 @@ local function startFKeyAttack(targetPlayer)
             tgtHum.PlatformStand = true
             pcall(function() tgtHum:ChangeState(Enum.HumanoidStateType.Physics) end)
         end
+
+        local camCF = camera.CFrame
+        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
     end)
 
-    -- 발사 루프: SetOwner ×6 tight → (SetOwner+Destroy) ×3 tight
+    -- 발사 루프: SetOwner ×6 tight → (SetOwner+Destroy) ×2 tight
     task.spawn(function()
         while fFireLoopRunning and getgenv().FKeyAttackActive do
             local tgtChar = fAttackTarget and fAttackTarget.Character
@@ -98,7 +95,7 @@ local function startFKeyAttack(targetPlayer)
                     local lookCF = CFrame.lookAt(myRoot.Position, torso.Position)
                     local hrp = tgtChar and tgtChar:FindFirstChild("HumanoidRootPart")
 
-                    -- (1) SetNetworkOwner × 6 (tight loop = Hz ↑)
+                    -- (1) SetNetworkOwner × 6 (tight loop)
                     for i = 1, 6 do
                         if not getgenv().FKeyAttackActive then break end
                         if not torso.Parent then break end
@@ -108,8 +105,8 @@ local function startFKeyAttack(targetPlayer)
                     end
                     task.wait()
 
-                    -- (2) (SetNetworkOwner + Destroy) × 3 (tight loop)
-                    for i = 1, 3 do
+                    -- (2) (SetNetworkOwner + Destroy) × 2 (tight loop)
+                    for i = 1, 2 do
                         if not getgenv().FKeyAttackActive then break end
                         if not torso.Parent then break end
                         pcall(function()
@@ -186,7 +183,7 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
 
-    -- ── 물리 루프 (전신 고정 강화)
+    -- ── 물리 루프 (전신 고정: AlignPosition + 전 파트 속도/각속도 zeroing, 강제 스냅 없음)
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -243,13 +240,18 @@ local function startKickLoop()
                 alignRot.Parent = tHRP
             end
 
-            -- ★ 전신 고정 시퀀스 ────────────────────────
-            local targetCF = CFrame.new(myHRP.Position + Vector3.new(0, 20, 0))
+            -- ★ 전신 고정 시퀀스 (강제 스냅 없음) ─────────────
+            -- (1) AlignPosition 타겟 갱신 (HRP가 목표 위치로 물리적으로 당겨짐)
+            local align = tHRP:FindFirstChild("KickAlign")
+            if align and align.Attachment1 then
+                align.Attachment1.WorldPosition = myHRP.Position + Vector3.new(0, 20, 0)
+            end
 
-            -- (1) HRP CFrame 강제 스냅 (AlignPosition 드리프트 차단)
-            tHRP.CFrame = targetCF
+            -- (2) 회전 완전 고정
+            local rot = tHRP:FindFirstChild("KickRot")
+            if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
 
-            -- (2) 전신 모든 파트 속도/각속도 제거 (관성 flail 완전 차단)
+            -- (3) ★ 전신 모든 파트 속도/각속도 제거 (관성 flail 차단)
             for _, p in ipairs(tChar:GetDescendants()) do
                 if p:IsA("BasePart") then
                     p.AssemblyLinearVelocity = Vector3.zero
@@ -257,17 +259,7 @@ local function startKickLoop()
                 end
             end
 
-            -- (3) AlignPosition 타겟 갱신 (프레임 간 연속성 보조)
-            local align = tHRP:FindFirstChild("KickAlign")
-            if align and align.Attachment1 then
-                align.Attachment1.WorldPosition = targetCF.Position
-            end
-
-            -- (4) 회전 완전 고정
-            local rot = tHRP:FindFirstChild("KickRot")
-            if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
-
-            -- (5) 상태 강제
+            -- (4) 상태 강제
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
             -- ────────────────────────────────────────────
@@ -276,7 +268,7 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: SetOwner ×6 tight → (SetOwner+Destroy) ×3 tight
+    -- ── 발사 루프: SetOwner ×6 tight → (SetOwner+Destroy) ×2 tight
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -289,7 +281,7 @@ local function startKickLoop()
                 local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
                 local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
 
-                -- (1) SetNetworkOwner × 6 (tight loop = Hz ↑)
+                -- (1) SetNetworkOwner × 6 (tight loop)
                 for i = 1, 6 do
                     if not kickLoopRunning then break end
                     if not torso.Parent then break end
@@ -299,8 +291,8 @@ local function startKickLoop()
                 end
                 task.wait()
 
-                -- (2) (SetNetworkOwner + Destroy) × 3 (tight loop)
-                for i = 1, 3 do
+                -- (2) (SetNetworkOwner + Destroy) × 2 (tight loop)
+                for i = 1, 2 do
                     if not kickLoopRunning then break end
                     if not torso.Parent then break end
                     pcall(function()
@@ -338,7 +330,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×6 → SetOwner+Destroy×3 tight / 전신 고정 / 대상=토르소+HRP)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×6 → SetOwner+Destroy×2 tight / 전신 고정 / 대상=토르소+HRP)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -492,4 +484,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×6 → SetOwner+Destroy×3 tight / 전신 고정 / AlignPosition 5000", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "전신 고정 (강제 스냅 X) + SetOwner×6 → SetOwner+Destroy×2 tight", Duration = 3})
