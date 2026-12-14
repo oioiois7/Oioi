@@ -27,17 +27,14 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ 진짜 동시 호출 + 순서 보정 (SetOwner → Destroy)
---    Destroy는 torso + HRP 둘 다에 발사 (서버 키 불일치 대응)
+-- ★ 동시 호출 헬퍼 (SetOwner → Destroy 순서, Destroy는 torso+HRP 둘 다)
 --=============================================
 local function fireParallel(torso, lookCF, tChar)
-    -- ① SetNetworkOwner 먼저 (그랩 생성 유도)
     task.spawn(function()
         pcall(function()
             rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
         end)
     end)
-    -- ② DestroyGrabLine 나중 (생성된 그랩 제거 / torso + HRP 둘 다)
     task.spawn(function()
         pcall(function()
             rs.GrabEvents.DestroyGrabLine:FireServer(torso)
@@ -117,10 +114,8 @@ local function startFKeyAttack(targetPlayer)
                         task.wait(0.002)
                     end
 
-                    -- (2) (SetOwner → Destroy) 동시 × 2 @ 200Hz (5ms)
-                    for i = 1, 2 do
-                        if not getgenv().FKeyAttackActive then break end
-                        if not torso.Parent then break end
+                    -- (2) (SetOwner + Destroy) 동시 × 1 @ 200Hz (5ms)
+                    if getgenv().FKeyAttackActive and torso.Parent then
                         fireParallel(torso, lookCF, tgtChar)
                         task.wait(0.005)
                     end
@@ -258,7 +253,7 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: SetOwner ×5 → (SetOwner → Destroy) 동시 ×2
+    -- ── 발사 루프: SetOwner ×5 → (SetOwner + Destroy) 동시 ×1
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -280,10 +275,8 @@ local function startKickLoop()
                     task.wait(0.002)
                 end
 
-                -- (2) (SetOwner → Destroy) 동시 × 2 @ 200Hz (5ms 간격)
-                for i = 1, 2 do
-                    if not kickLoopRunning then break end
-                    if not torso.Parent then break end
+                -- (2) (SetOwner + Destroy) 동시 × 1 @ 200Hz (5ms 간격)
+                if kickLoopRunning and torso.Parent then
                     fireParallel(torso, lookCF, tChar)
                     task.wait(0.005)
                 end
@@ -309,7 +302,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×5@500Hz → SetOwner→Destroy 동시 ×2@200Hz / 대상=토르소+HRP)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×5@500Hz → SetOwner+Destroy 동시 ×1@200Hz / 대상=토르소+HRP)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -463,4 +456,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×5@500Hz → SetOwner→Destroy 동시 ×2@200Hz (Torso+HRP) / AlignPosition 강화", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×5@500Hz → SetOwner+Destroy 동시 ×1@200Hz (Torso+HRP)", Duration = 3})
