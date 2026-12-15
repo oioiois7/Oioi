@@ -27,24 +27,24 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ 순차 호출: SetOwner×5 → Destroy×2
---   ① SetNetworkOwner 5번 (CF 넣어서, 2ms 간격)
---   ② DestroyGrabLine 2번 (CF 빼고, Torso+HRP, 5ms 간격)
+-- ★ 순차 호출: SetOwner×5 → Destroy×2 (Hz 상향)
+--   ① SetNetworkOwner 5번 @ 1000Hz (1ms 간격, CF 포함)
+--   ② DestroyGrabLine 2번 @ 500Hz (2ms 간격, CF 없음, Torso+HRP)
 --=============================================
 local function fireSequential(torso, lookCF, tChar, isActive)
     if not torso or not torso.Parent then return end
 
-    -- ① SetNetworkOwner × 5 @ 500Hz (2ms 간격)
+    -- ① SetNetworkOwner × 5 @ 1000Hz (1ms 간격)
     for i = 1, 5 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
             rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
         end)
-        task.wait(0.002)
+        task.wait(0.001)
     end
 
-    -- ② DestroyGrabLine × 2 @ 200Hz (5ms 간격, Torso + HRP)
+    -- ② DestroyGrabLine × 2 @ 500Hz (2ms 간격, Torso + HRP)
     for i = 1, 2 do
         if not isActive() then return end
         if not torso.Parent then return end
@@ -61,7 +61,7 @@ local function fireSequential(torso, lookCF, tChar, isActive)
                 end)
             end)
         end
-        task.wait(0.005)
+        task.wait(0.002)
     end
 end
 
@@ -183,9 +183,8 @@ KickTab:CreateInput({
 
 local function startKickLoop()
     kickLoopRunning = true
-    getgenv().cfLockToggle = false
 
-    -- ── 물리 루프 (AlignPosition 강화 + CF 넣었다 빼기)
+    -- ── 물리 루프 (AlignPosition 강화 유지)
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -249,17 +248,6 @@ local function startKickLoop()
             local rot = tHRP:FindFirstChild("KickRot")
             if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
 
-            -- ★ CF 넣었다 빼기 토글 (고정 강화)
-            getgenv().cfLockToggle = not getgenv().cfLockToggle
-            if getgenv().cfLockToggle then
-                -- CF 넣기: CFrame 직접 강제 (AlignPosition 위에 덮어씌움)
-                pcall(function()
-                    tHRP.CFrame = CFrame.new(myHRP.Position + Vector3.new(0, 20, 0))
-                end)
-            end
-            -- CF 빼기: 다음 사이클에서 AlignPosition이 다시 당김
-
-            -- 물리 완전 리셋
             tHRP.AssemblyLinearVelocity = Vector3.zero
             tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
@@ -269,7 +257,7 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: SetOwner×5 → Destroy×2 순차 호출
+    -- ── 발사 루프: SetOwner×5 → Destroy×2 순차 호출 (Hz 상향)
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -305,7 +293,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×5 → Destroy×2 순차 / CF 토글 강화 고정 / 대상=토르소+HRP)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×5@1000Hz → Destroy×2@500Hz / 대상=토르소+HRP)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -461,6 +449,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료",
-    Content = "SetOwner×5 → Destroy×2 순차호출 + CF 넣/뺌 고정 강화 / 대상=토르소+HRP",
+    Content = "SetOwner×5@1000Hz → Destroy×2@500Hz 순차호출 / 대상=토르소+HRP",
     Duration = 3
 })
