@@ -27,46 +27,49 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ 순차 호출: SetOwner×2 → Destroy×1
---   ① SetNetworkOwner 2번 @ 1000Hz (1ms 간격, CF 포함)
---   ② DestroyGrabLine 1번 @ 500Hz (2ms 간격, CF 없음, Torso+HRP)
---   → 사이클당 4ms = 실질 250Hz 사이클
+-- ★ Y+20 락 CFrame 생성 헬퍼
+--   myHRP 기준 Y+20 지점에서 상대 torso를 바라보는 CF
+--=============================================
+local function makeY20CF(myHRP, torso)
+    local anchorPos = myHRP.Position + Vector3.new(0, 20, 0)
+    return CFrame.lookAt(anchorPos, torso.Position)
+end
+
+--=============================================
+-- ★ 버스트 순차 호출: SetOwner×2 → Destroy×3
+--   Y+20 앵커 CF로 상대를 위로 끌어올림
+--   대기 없이 버스트 → 사이클당 ~1ms
 --=============================================
 local function fireSequential(torso, lookCF, tChar, isActive)
     if not torso or not torso.Parent then return end
 
-    -- ① SetNetworkOwner × 2 @ 1000Hz (1ms 간격)
+    -- ① SetNetworkOwner × 2 (버스트, 대기 없음, Y+20 앵커 CF)
     for i = 1, 2 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
             rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
         end)
-        task.wait(0.001)
     end
 
-    -- ② DestroyGrabLine × 1 @ 500Hz (2ms 간격, Torso + HRP)
-    if not isActive() then return end
-    if torso.Parent then
-        task.spawn(function()
-            pcall(function()
-                rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-            end)
+    -- ② DestroyGrabLine × 3 (버스트, 대기 없음, Torso + HRP)
+    local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+    for i = 1, 3 do
+        if not isActive() then return end
+        if not torso.Parent then return end
+        pcall(function()
+            rs.GrabEvents.DestroyGrabLine:FireServer(torso)
         end)
-        local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
         if hrp and hrp ~= torso then
-            task.spawn(function()
-                pcall(function()
-                    rs.GrabEvents.DestroyGrabLine:FireServer(hrp)
-                end)
+            pcall(function()
+                rs.GrabEvents.DestroyGrabLine:FireServer(hrp)
             end)
         end
-        task.wait(0.002)
     end
 end
 
 --=============================================
--- ★ 강화 고정 헬퍼 - 상대 완전 무력화 + 위치 강제
+-- ★ 강화 고정 헬퍼 - 상대 완전 무력화 + 위치 강제 (Y+20)
 --=============================================
 local function enforceLock(tHRP, tHum, myHRP, offset)
     if not tHRP or not tHRP.Parent then return end
@@ -74,7 +77,6 @@ local function enforceLock(tHRP, tHum, myHRP, offset)
 
     -- ① AlignPosition/AlignOrientation 생성 (최초 1회)
     if not tHRP:FindFirstChild("KickAlign") then
-        -- 기존 물리 제약 제거
         for _, v in pairs(tHRP:GetChildren()) do
             if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("BodyVelocity")
                or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
@@ -88,33 +90,31 @@ local function enforceLock(tHRP, tHum, myHRP, offset)
         local att1 = Instance.new("Attachment", workspace.Terrain)
         att1.Name = "KickAtt1"
 
-        -- AlignPosition: 최대 강성
         local alignPos = Instance.new("AlignPosition")
         alignPos.Name = "KickAlign"
         alignPos.Attachment0 = att0
         alignPos.Attachment1 = att1
         alignPos.MaxForce = math.huge
         alignPos.MaxVelocity = math.huge
-        alignPos.Responsiveness = 10000        -- ★ 상향 (5000 → 10000)
+        alignPos.Responsiveness = 10000
         alignPos.RigidityEnabled = true
         alignPos.ApplyAtCenterOfMass = false
         alignPos.ReactionForceEnabled = false
         alignPos.Parent = tHRP
 
-        -- AlignOrientation: 회전 완전 고정
         local alignRot = Instance.new("AlignOrientation")
         alignRot.Name = "KickRot"
         alignRot.Attachment0 = att0
         alignRot.MaxTorque = math.huge
         alignRot.MaxAngularVelocity = math.huge
-        alignRot.Responsiveness = 1000         -- ★ 상향 (300 → 1000)
+        alignRot.Responsiveness = 1000
         alignRot.RigidityEnabled = true
         alignRot.PrimaryAxisOnly = false
         alignRot.ReactionTorqueEnabled = false
         alignRot.Parent = tHRP
     end
 
-    -- ② AlignPosition 타겟 위치 갱신
+    -- ② AlignPosition 타겟 위치 갱신 (Y+20)
     local align = tHRP:FindFirstChild("KickAlign")
     if align and align.Attachment1 then
         align.Attachment1.WorldPosition = myHRP.Position + offset
@@ -136,7 +136,6 @@ local function enforceLock(tHRP, tHum, myHRP, offset)
         tHum.AutoRotate = false
         tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
-        -- ★ 저항하는 상태 전부 비활성화
         pcall(function()
             tHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
             tHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
@@ -180,6 +179,7 @@ local function startFKeyAttack(targetPlayer)
     fAttackTarget = targetPlayer
     fFireLoopRunning = true
 
+    -- Heartbeat: 상대를 내 Y+20에 강제 위치 + 완전 무력화
     fAttackConnection = RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
 
@@ -190,22 +190,28 @@ local function startFKeyAttack(targetPlayer)
 
         if not myRoot or not tgtRoot then return end
 
-        -- ★ 강화 고정
-        local camCF = camera.CFrame
-        pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
+        -- ★ Y+20 강제 위치
+        local anchorPos = myRoot.Position + Vector3.new(0, 20, 0)
+        pcall(function() tgtRoot.CFrame = CFrame.new(anchorPos) end)
+
         tgtRoot.AssemblyLinearVelocity = Vector3.zero
         tgtRoot.AssemblyAngularVelocity = Vector3.zero
+
         if tgtHum then 
             tgtHum.PlatformStand = true
+            tgtHum.AutoRotate = false
             tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
             pcall(function()
                 tgtHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
                 tgtHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
                 tgtHum:SetStateEnabled(Enum.HumanoidStateType.Freefall, false)
+                tgtHum:SetStateEnabled(Enum.HumanoidStateType.Running, false)
+                tgtHum:SetStateEnabled(Enum.HumanoidStateType.Landed, false)
             end)
         end
     end)
 
+    -- 발사 루프: SetOwner×2 → Destroy×3 버스트 (Y+20 앵커 CF)
     task.spawn(function()
         while fFireLoopRunning and getgenv().FKeyAttackActive do
             local tgtChar = fAttackTarget and fAttackTarget.Character
@@ -214,16 +220,22 @@ local function startFKeyAttack(targetPlayer)
 
             if torso and myRoot and torso.Parent then
                 if (myRoot.Position - torso.Position).Magnitude <= 30 then
-                    local lookCF = CFrame.lookAt(myRoot.Position, torso.Position)
+                    -- ★ Y+20 앵커 CF
+                    local lookCF = makeY20CF(myRoot, torso)
                     fireSequential(torso, lookCF, tgtChar, function()
                         return getgenv().FKeyAttackActive
                     end)
                 else
-                    task.wait(0.015)
+                    task.wait(0.005)
+                    continue
                 end
             else
-                task.wait(0.015)
+                task.wait(0.005)
+                continue
             end
+
+            -- 사이클 간 최소 대기 (초고속 Hz)
+            task.wait(0.001)
         end
     end)
 end
@@ -279,7 +291,7 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
 
-    -- ── 물리 루프 (강화 고정 + 5ms 간격으로 초고속 갱신)
+    -- ── 물리 루프 (강화 고정 - 5ms 갱신)
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -305,14 +317,14 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ 강화 고정 (헬퍼 호출)
+            -- ★ 강화 고정 (Y+20)
             enforceLock(tHRP, tHum, myHRP, Vector3.new(0, 20, 0))
 
-            task.wait(0.005)  -- ★ 5ms로 상향 (15ms → 5ms, 3배 빠른 갱신)
+            task.wait(0.005)
         end
     end)
 
-    -- ── 발사 루프: SetOwner×2 → Destroy×1 순차 호출
+    -- ── 발사 루프: SetOwner×2 → Destroy×3 버스트 (Y+20 앵커 CF, 초고속)
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -322,13 +334,18 @@ local function startKickLoop()
             local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
             if torso and myHRP and torso.Parent then
-                local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
+                -- ★ Y+20 앵커 CF
+                local lookCF = makeY20CF(myHRP, torso)
                 fireSequential(torso, lookCF, tChar, function()
                     return kickLoopRunning
                 end)
             else
-                task.wait(0.015)
+                task.wait(0.005)
+                continue
             end
+
+            -- ★ 초고속 사이클 (1ms)
+            task.wait(0.001)
         end
     end)
 end
@@ -340,14 +357,11 @@ local function stopKickLoop()
         local tHum = selectedKickPlayer.Character:FindFirstChild("Humanoid")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
-                if v:IsA("AlignPosition") or v:IsA("AlignOrientation") or v:IsA("Attachment") then
-                    if v.Name == "KickAlign" or v.Name == "KickRot" or v.Name == "KickAtt0" then
-                        v:Destroy()
-                    end
+                if v.Name == "KickAlign" or v.Name == "KickRot" or v.Name == "KickAtt0" then
+                    v:Destroy()
                 end
             end
         end
-        -- 상태 복원
         if tHum then
             pcall(function()
                 tHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
@@ -366,7 +380,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×2@1000Hz → Destroy×1@500Hz / 강화 고정 5ms갱신)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×2 → Destroy×3 버스트 / Y+20 락 / 초고속 Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -522,6 +536,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료",
-    Content = "SetOwner×2@1000Hz → Destroy×1@500Hz / 강화 고정 (Responsiveness↑, 상태 전부 차단, 5ms 갱신)",
+    Content = "SetOwner×2 → Destroy×3 버스트 / Y+20 앵커 CF 락 / 1ms 사이클 (초고속 Hz)",
     Duration = 3
 })
