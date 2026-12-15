@@ -28,7 +28,6 @@ end
 
 --=============================================
 -- ★ Y+20 락 CFrame 생성 헬퍼
---   myHRP 기준 Y+20 지점에서 상대 torso를 바라보는 CF
 --=============================================
 local function makeY20CF(myHRP, torso)
     local anchorPos = myHRP.Position + Vector3.new(0, 20, 0)
@@ -36,15 +35,14 @@ local function makeY20CF(myHRP, torso)
 end
 
 --=============================================
--- ★ 버스트 순차 호출: SetOwner×2 → Destroy×3
---   Y+20 앵커 CF로 상대를 위로 끌어올림
---   대기 없이 버스트 → 사이클당 ~1ms
+-- ★ 버스트 순차 호출: SetOwner×4 → Destroy×2
+--   SetOwner 4번 버스트 + Destroy 2회 (회당 Torso+HRP)
 --=============================================
 local function fireSequential(torso, lookCF, tChar, isActive)
     if not torso or not torso.Parent then return end
 
-    -- ① SetNetworkOwner × 2 (버스트, 대기 없음, Y+20 앵커 CF)
-    for i = 1, 2 do
+    -- ① SetNetworkOwner × 4 (버스트, 대기 없음)
+    for i = 1, 4 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
@@ -52,9 +50,9 @@ local function fireSequential(torso, lookCF, tChar, isActive)
         end)
     end
 
-    -- ② DestroyGrabLine × 3 (버스트, 대기 없음, Torso + HRP)
+    -- ② DestroyGrabLine × 2 (버스트, 회당 Torso+HRP)
     local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
-    for i = 1, 3 do
+    for i = 1, 2 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
@@ -69,13 +67,17 @@ local function fireSequential(torso, lookCF, tChar, isActive)
 end
 
 --=============================================
--- ★ 강화 고정 헬퍼 - 상대 완전 무력화 + 위치 강제 (Y+20)
+-- ★ 강화 고정 헬퍼 (CF 직접강제 제외)
+--   AlignPosition + AlignOrientation + BodyPosition 이중 락
+--   + 전체 상태 차단 + 속도 제로
 --=============================================
 local function enforceLock(tHRP, tHum, myHRP, offset)
     if not tHRP or not tHRP.Parent then return end
     if not myHRP or not myHRP.Parent then return end
 
-    -- ① AlignPosition/AlignOrientation 생성 (최초 1회)
+    local anchorPos = myHRP.Position + offset
+
+    -- ① 최초 1회 제약 세팅
     if not tHRP:FindFirstChild("KickAlign") then
         for _, v in pairs(tHRP:GetChildren()) do
             if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("BodyVelocity")
@@ -86,7 +88,6 @@ local function enforceLock(tHRP, tHum, myHRP, offset)
 
         local att0 = Instance.new("Attachment", tHRP)
         att0.Name = "KickAtt0"
-
         local att1 = Instance.new("Attachment", workspace.Terrain)
         att1.Name = "KickAtt1"
 
@@ -112,30 +113,39 @@ local function enforceLock(tHRP, tHum, myHRP, offset)
         alignRot.PrimaryAxisOnly = false
         alignRot.ReactionTorqueEnabled = false
         alignRot.Parent = tHRP
+
+        -- ★ 이중 락: BodyPosition 추가 (물리 기반, CF 강제 아님)
+        local bp = Instance.new("BodyPosition")
+        bp.Name = "KickBP"
+        bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bp.P = 1e7
+        bp.D = 1e5
+        bp.Parent = tHRP
     end
 
-    -- ② AlignPosition 타겟 위치 갱신 (Y+20)
+    -- ② 타겟 위치 갱신
     local align = tHRP:FindFirstChild("KickAlign")
     if align and align.Attachment1 then
-        align.Attachment1.WorldPosition = myHRP.Position + offset
+        align.Attachment1.WorldPosition = anchorPos
     end
-
-    -- ③ AlignOrientation CFrame 고정
     local rot = tHRP:FindFirstChild("KickRot")
     if rot then
         rot.CFrame = CFrame.Angles(0, 0, 0)
     end
+    local bp = tHRP:FindFirstChild("KickBP")
+    if bp then
+        bp.Position = anchorPos
+    end
 
-    -- ④ 속도 완전 제로
+    -- ③ 속도 완전 제로
     tHRP.AssemblyLinearVelocity = Vector3.zero
     tHRP.AssemblyAngularVelocity = Vector3.zero
 
-    -- ⑤ Humanoid 완전 무력화
+    -- ④ Humanoid 완전 무력화 (9개 상태 전부 차단)
     if tHum then
         tHum.PlatformStand = true
         tHum.AutoRotate = false
         tHum:ChangeState(Enum.HumanoidStateType.Physics)
-
         pcall(function()
             tHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
             tHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
@@ -146,6 +156,63 @@ local function enforceLock(tHRP, tHum, myHRP, offset)
             tHum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
             tHum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
             tHum:SetStateEnabled(Enum.HumanoidStateType.PlatformStanding, false)
+        end)
+    end
+end
+
+--=============================================
+-- ★ FKey 락 헬퍼 (CF 직접강제 제외, BodyPosition 사용)
+--=============================================
+local function enforceFKeyLock(tgtRoot, tgtHum, myRoot)
+    if not tgtRoot or not tgtRoot.Parent then return end
+    if not myRoot or not myRoot.Parent then return end
+
+    local anchorPos = myRoot.Position + Vector3.new(0, 20, 0)
+
+    local bp = tgtRoot:FindFirstChild("FKeyBP")
+    local bg = tgtRoot:FindFirstChild("FKeyBG")
+    if not bp then
+        for _, v in pairs(tgtRoot:GetChildren()) do
+            if v:IsA("BodyPosition") or v:IsA("BodyGyro")
+               or v:IsA("AlignPosition") or v:IsA("AlignOrientation") then
+                v:Destroy()
+            end
+        end
+        bp = Instance.new("BodyPosition")
+        bp.Name = "FKeyBP"
+        bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bp.P = 1e7
+        bp.D = 1e5
+        bp.Parent = tgtRoot
+
+        bg = Instance.new("BodyGyro")
+        bg.Name = "FKeyBG"
+        bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bg.P = 1e7
+        bg.D = 1e5
+        bg.CFrame = CFrame.new()
+        bg.Parent = tgtRoot
+    end
+    bp.Position = anchorPos
+    bg.CFrame = CFrame.Angles(0, 0, 0)
+
+    tgtRoot.AssemblyLinearVelocity = Vector3.zero
+    tgtRoot.AssemblyAngularVelocity = Vector3.zero
+
+    if tgtHum then
+        tgtHum.PlatformStand = true
+        tgtHum.AutoRotate = false
+        tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
+        pcall(function()
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.Running, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.Freefall, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.Landed, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+            tgtHum:SetStateEnabled(Enum.HumanoidStateType.PlatformStanding, false)
         end)
     end
 end
@@ -179,7 +246,7 @@ local function startFKeyAttack(targetPlayer)
     fAttackTarget = targetPlayer
     fFireLoopRunning = true
 
-    -- Heartbeat: 상대를 내 Y+20에 강제 위치 + 완전 무력화
+    -- ★ CF 직접강제 제외, BodyPosition으로 Y+20 락
     fAttackConnection = RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
 
@@ -190,28 +257,10 @@ local function startFKeyAttack(targetPlayer)
 
         if not myRoot or not tgtRoot then return end
 
-        -- ★ Y+20 강제 위치
-        local anchorPos = myRoot.Position + Vector3.new(0, 20, 0)
-        pcall(function() tgtRoot.CFrame = CFrame.new(anchorPos) end)
-
-        tgtRoot.AssemblyLinearVelocity = Vector3.zero
-        tgtRoot.AssemblyAngularVelocity = Vector3.zero
-
-        if tgtHum then 
-            tgtHum.PlatformStand = true
-            tgtHum.AutoRotate = false
-            tgtHum:ChangeState(Enum.HumanoidStateType.Physics)
-            pcall(function()
-                tgtHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
-                tgtHum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
-                tgtHum:SetStateEnabled(Enum.HumanoidStateType.Freefall, false)
-                tgtHum:SetStateEnabled(Enum.HumanoidStateType.Running, false)
-                tgtHum:SetStateEnabled(Enum.HumanoidStateType.Landed, false)
-            end)
-        end
+        enforceFKeyLock(tgtRoot, tgtHum, myRoot)
     end)
 
-    -- 발사 루프: SetOwner×2 → Destroy×3 버스트 (Y+20 앵커 CF)
+    -- 발사 루프: SetOwner×4 → Destroy×2 버스트
     task.spawn(function()
         while fFireLoopRunning and getgenv().FKeyAttackActive do
             local tgtChar = fAttackTarget and fAttackTarget.Character
@@ -220,7 +269,6 @@ local function startFKeyAttack(targetPlayer)
 
             if torso and myRoot and torso.Parent then
                 if (myRoot.Position - torso.Position).Magnitude <= 30 then
-                    -- ★ Y+20 앵커 CF
                     local lookCF = makeY20CF(myRoot, torso)
                     fireSequential(torso, lookCF, tgtChar, function()
                         return getgenv().FKeyAttackActive
@@ -234,7 +282,6 @@ local function startFKeyAttack(targetPlayer)
                 continue
             end
 
-            -- 사이클 간 최소 대기 (초고속 Hz)
             task.wait(0.001)
         end
     end)
@@ -249,6 +296,17 @@ GrabTab:CreateKeybind({
             getgenv().FKeyAttackActive = false
             fFireLoopRunning = false
             if fAttackConnection then fAttackConnection:Disconnect() end
+            -- ★ FKey 제약 정리
+            if fAttackTarget and fAttackTarget.Character then
+                local tgtRoot = fAttackTarget.Character:FindFirstChild("HumanoidRootPart")
+                if tgtRoot then
+                    for _, v in pairs(tgtRoot:GetChildren()) do
+                        if v.Name == "FKeyBP" or v.Name == "FKeyBG" then
+                            v:Destroy()
+                        end
+                    end
+                end
+            end
             return 
         end
         local target = nil 
@@ -317,14 +375,13 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ 강화 고정 (Y+20)
             enforceLock(tHRP, tHum, myHRP, Vector3.new(0, 20, 0))
 
             task.wait(0.005)
         end
     end)
 
-    -- ── 발사 루프: SetOwner×2 → Destroy×3 버스트 (Y+20 앵커 CF, 초고속)
+    -- ── 발사 루프: SetOwner×4 → Destroy×2 버스트
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -334,7 +391,6 @@ local function startKickLoop()
             local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
             if torso and myHRP and torso.Parent then
-                -- ★ Y+20 앵커 CF
                 local lookCF = makeY20CF(myHRP, torso)
                 fireSequential(torso, lookCF, tChar, function()
                     return kickLoopRunning
@@ -344,7 +400,6 @@ local function startKickLoop()
                 continue
             end
 
-            -- ★ 초고속 사이클 (1ms)
             task.wait(0.001)
         end
     end)
@@ -357,7 +412,8 @@ local function stopKickLoop()
         local tHum = selectedKickPlayer.Character:FindFirstChild("Humanoid")
         if tHRP then
             for _, v in pairs(tHRP:GetChildren()) do
-                if v.Name == "KickAlign" or v.Name == "KickRot" or v.Name == "KickAtt0" then
+                if v.Name == "KickAlign" or v.Name == "KickRot"
+                   or v.Name == "KickAtt0" or v.Name == "KickBP" then
                     v:Destroy()
                 end
             end
@@ -380,7 +436,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×2 → Destroy×3 버스트 / Y+20 락 / 초고속 Hz)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×4 → Destroy×2 버스트 / Y+20 락 / 이중고정 CF제외)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -536,6 +592,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료",
-    Content = "SetOwner×2 → Destroy×3 버스트 / Y+20 앵커 CF 락 / 1ms 사이클 (초고속 Hz)",
+    Content = "SetOwner×4 → Destroy×2 버스트 / Y+20 앵커 / Align+BodyPosition 이중고정 (CF 직접강제 제외)",
     Duration = 3
 })
