@@ -24,7 +24,7 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ SetOwner × 3 @ 500Hz → Destroy × 2 @ 1000Hz (torso/HRP 번갈아)
+-- ★ SetOwner × 1 ↔ Destroy × 1 (상대 Torso 전용)
 --=============================================
 local function fireDestroy(targetPart)
     if not targetPart or not targetPart.Parent then return end
@@ -34,31 +34,21 @@ local function fireDestroy(targetPart)
 end
 
 local function fireKickCycle(torso, lookCF, tChar, isActive)
-    -- (1) SetNetworkOwner × 3 @ 500Hz (2ms 간격 유지)
-    for i = 1, 3 do
-        if not isActive() then return end
-        if not torso.Parent then return end
-        pcall(function()
-            rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
-        end)
-        task.wait(0.002)
-    end
+    if not isActive() then return end
+    if not torso or not torso.Parent then return end
 
-    -- (2) Destroy × 2 @ 1000Hz (1ms 간격, torso/HRP 번갈아)
-    local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
-    for i = 1, 2 do
-        if not isActive() then return end
-        if i % 2 == 1 then
-            fireDestroy(torso)
-        else
-            if hrp and hrp ~= torso then
-                fireDestroy(hrp)
-            else
-                fireDestroy(torso)
-            end
-        end
-        task.wait(0.001)
-    end
+    -- (1) SetNetworkOwner × 1 (Torso 전용)
+    pcall(function()
+        rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
+    end)
+    task.wait(0.002)
+
+    if not isActive() then return end
+    if not torso or not torso.Parent then return end
+
+    -- (2) Destroy × 1 (Torso 전용, HRP 사용 안 함)
+    fireDestroy(torso)
+    task.wait(0.001)
 end
 
 --=============================================
@@ -395,7 +385,7 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: SetOwner × 3 @ 500Hz → Destroy × 2 @ 1000Hz (기존 유지) ──
+    -- ── 발사 루프: SetOwner × 1 ↔ Destroy × 1 (상대 Torso 전용) ──
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -431,7 +421,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×3@500Hz → Destroy×2@1000Hz / 토르소+HRP)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×1 ↔ Destroy×1 / Torso 전용)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -585,4 +575,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×3@500Hz → Destroy×2@1000Hz (Torso+HRP) / 3중 AlignPosition+BodyVelocity+LinearVelocity+BodyGyro+VectorForce 강화", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×1 ↔ Destroy×1 (Torso 전용) / 3중 AlignPosition+BodyVelocity+LinearVelocity+BodyGyro+VectorForce 강화", Duration = 3})
