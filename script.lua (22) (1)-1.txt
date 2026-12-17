@@ -16,8 +16,10 @@ local plr = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
+local CYCLE_HZ = 200  -- 사이클/초 (SetOwner 3× = 600Hz, Destroy 1× = 200Hz)
+
 --=============================================
--- [공통 헬퍼] - 상대 몸통(토르소) 찾기
+-- [공통 헬퍼] - 상대 몸통(Torso) 찾기 (Torso 우선)
 --=============================================
 local function getTargetTorso(char)
     if not char then return nil end
@@ -27,14 +29,14 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ 번갈아 발사: SetOwner×5 → Destroy×2 (no wait = 최대 Hz)
---   Destroy는 torso + HRP 둘 다에 발사
+-- ★ 번갈아 발사: SetOwner×3 → Destroy×1 (Torso 전용)
+--   200 cycle/s → SetOwner 600Hz, Destroy 200Hz
 --=============================================
 local function fireAlternating(torso, lookCF, tChar, isRunning)
     if not torso or not torso.Parent then return end
 
-    -- (1) SetNetworkOwner × 5 (waits 제거 → 최대 Hz)
-    for i = 1, 5 do
+    -- SetNetworkOwner × 3 (600Hz)
+    for i = 1, 3 do
         if not isRunning() then break end
         if not torso.Parent then break end
         pcall(function()
@@ -42,21 +44,11 @@ local function fireAlternating(torso, lookCF, tChar, isRunning)
         end)
     end
 
-    -- (2) DestroyGrabLine × 2 (torso + HRP 둘 다)
+    -- DestroyGrabLine × 1 (200Hz) — Torso 전용
     if torso and torso.Parent then
-        local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
-        for i = 1, 2 do
-            if not isRunning() then break end
-            if not torso.Parent then break end
-            pcall(function()
-                rs.GrabEvents.DestroyGrabLine:FireServer(torso)
-            end)
-            if hrp and hrp ~= torso and hrp.Parent then
-                pcall(function()
-                    rs.GrabEvents.DestroyGrabLine:FireServer(hrp)
-                end)
-            end
-        end
+        pcall(function()
+            rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+        end)
     end
 end
 
@@ -64,7 +56,7 @@ end
 -- [UI 생성]
 --=============================================
 local Window = Rayfield:CreateWindow({
-    Name = "🔥 FSOF Extreme Kick Hub (Ultra)",
+    Name = "🔥 FSOF Extreme Kick Hub (600/200Hz)",
     LoadingTitle = "최적화 및 로딩 중...",
     LoadingSubtitle = "by Extreme Script",
     ToggleUIKeybind = "T",
@@ -76,7 +68,7 @@ local Window = Rayfield:CreateWindow({
 -- [GRAB 탭] - F키 킥 그랩
 --=============================================
 local GrabTab = Window:CreateTab("Grab (공격)", nil)
-GrabTab:CreateSection("=== 킥 그랩 (속도/고정력 최상) ===")
+GrabTab:CreateSection("=== 킥 그랩 (SetOwner 600Hz / Destroy 200Hz, Torso 전용) ===")
 
 getgenv().KickGrabActive = false
 getgenv().FKeyAttackActive = false
@@ -90,7 +82,7 @@ local function cleanupFKeyAlign(tChar)
     if not hrp then return end
     for _, v in pairs(hrp:GetChildren()) do
         if v:IsA("AlignPosition") or v:IsA("AlignOrientation")
-           or v.Name == "FKickAtt0" or v.Name == "FKickRot" then
+           or v.Name:find("FKickAtt") then
             v:Destroy()
         end
     end
@@ -101,7 +93,7 @@ local function startFKeyAttack(targetPlayer)
     fAttackTarget = targetPlayer
     fFireLoopRunning = true
 
-    -- 물리 + AlignPosition 고정 (CF 없음)
+    -- 물리 + AlignPosition 이중화 (CF 고정 없음)
     fAttackConnection = RunService.Heartbeat:Connect(function()
         if not getgenv().FKeyAttackActive or not fAttackTarget then return end
 
@@ -119,7 +111,6 @@ local function startFKeyAttack(targetPlayer)
             pcall(function() tgtHum:ChangeState(Enum.HumanoidStateType.Physics) end)
         end
 
-        -- AlignPosition으로 카메라 앞 20유닛에 물리 고정 (CF 없음)
         if not tgtRoot:FindFirstChild("FKickAlign") then
             for _, v in pairs(tgtRoot:GetChildren()) do
                 if v:IsA("AlignPosition") or v:IsA("AlignOrientation")
@@ -127,65 +118,82 @@ local function startFKeyAttack(targetPlayer)
                     v:Destroy()
                 end
             end
-            local att0 = Instance.new("Attachment")
-            att0.Name = "FKickAtt0"
-            att0.Parent = tgtRoot
-            local att1 = Instance.new("Attachment")
-            att1.Name = "FKickAtt1"
-            att1.Parent = workspace.Terrain
+            local att0 = Instance.new("Attachment"); att0.Name = "FKickAtt0"; att0.Parent = tgtRoot
+            local att1 = Instance.new("Attachment"); att1.Name = "FKickAtt1"; att1.Parent = workspace.Terrain
+            local att0b = Instance.new("Attachment"); att0b.Name = "FKickAtt0b"; att0b.Parent = tgtRoot
+            local att1b = Instance.new("Attachment"); att1b.Name = "FKickAtt1b"; att1b.Parent = workspace.Terrain
 
             local align = Instance.new("AlignPosition")
             align.Name = "FKickAlign"
-            align.Attachment0 = att0
-            align.Attachment1 = att1
-            align.MaxForce = math.huge
-            align.MaxVelocity = math.huge
-            align.Responsiveness = 200
-            align.RigidityEnabled = true
+            align.Attachment0 = att0; align.Attachment1 = att1
+            align.MaxForce = math.huge; align.MaxVelocity = math.huge
+            align.Responsiveness = 200; align.RigidityEnabled = true
             align.Parent = tgtRoot
+
+            local align2 = Instance.new("AlignPosition")
+            align2.Name = "FKickAlign2"
+            align2.Attachment0 = att0b; align2.Attachment1 = att1b
+            align2.MaxForce = math.huge; align2.MaxVelocity = math.huge
+            align2.Responsiveness = 200; align2.RigidityEnabled = true
+            align2.Parent = tgtRoot
 
             local alignRot = Instance.new("AlignOrientation")
             alignRot.Name = "FKickRot"
-            alignRot.Attachment0 = att0
-            alignRot.Attachment1 = att1
-            alignRot.MaxTorque = math.huge
-            alignRot.MaxAngularVelocity = math.huge
-            alignRot.Responsiveness = 200
-            alignRot.RigidityEnabled = true
+            alignRot.Attachment0 = att0; alignRot.Attachment1 = att1
+            alignRot.MaxTorque = math.huge; alignRot.MaxAngularVelocity = math.huge
+            alignRot.Responsiveness = 200; alignRot.RigidityEnabled = true
             alignRot.Parent = tgtRoot
+
+            local alignRot2 = Instance.new("AlignOrientation")
+            alignRot2.Name = "FKickRot2"
+            alignRot2.Attachment0 = att0b; alignRot2.Attachment1 = att1b
+            alignRot2.MaxTorque = math.huge; alignRot2.MaxAngularVelocity = math.huge
+            alignRot2.Responsiveness = 200; alignRot2.RigidityEnabled = true
+            alignRot2.Parent = tgtRoot
         end
 
-        local align = tgtRoot:FindFirstChild("FKickAlign")
-        if align and align.Attachment1 then
-            local camCF = camera.CFrame
-            align.Attachment1.WorldPosition = camCF.Position + camCF.LookVector * 20
+        local camCF = camera.CFrame
+        local targetPos = camCF.Position + camCF.LookVector * 20
+        for _, name in ipairs({"FKickAlign", "FKickAlign2"}) do
+            local a = tgtRoot:FindFirstChild(name)
+            if a and a.Attachment1 then
+                a.Attachment1.WorldPosition = targetPos
+            end
         end
     end)
 
-    -- 발사 루프: 프레임당 5사이클 (최대 Hz)
+    -- ★ 200 cycle/s 누적기 (SetOwner 600Hz / Destroy 200Hz)
     task.spawn(function()
+        local lastTime = os.clock()
+        local acc = 0
         while fFireLoopRunning and getgenv().FKeyAttackActive do
+            local now = os.clock()
+            local dt = now - lastTime
+            lastTime = now
+            acc = acc + dt * CYCLE_HZ
+            local cycles = math.floor(acc)
+            acc = acc - cycles
+
             local tgtChar = fAttackTarget and fAttackTarget.Character
             local torso = getTargetTorso(tgtChar)
             local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
-            if torso and myRoot and torso.Parent then
-                if (myRoot.Position - torso.Position).Magnitude <= 30 then
-                    local lookCF = CFrame.lookAt(myRoot.Position, torso.Position)
-                    -- ★ 프레임당 5사이클 = SetOwner 25 + Destroy 10 per frame
-                    for cycle = 1, 5 do
-                        if not getgenv().FKeyAttackActive then break end
-                        fireAlternating(torso, lookCF, tgtChar, function() return getgenv().FKeyAttackActive end)
-                    end
+            if torso and myRoot and torso.Parent
+               and (myRoot.Position - torso.Position).Magnitude <= 30 then
+                local lookCF = CFrame.lookAt(myRoot.Position, torso.Position)
+                for i = 1, cycles do
+                    if not getgenv().FKeyAttackActive then break end
+                    fireAlternating(torso, lookCF, tgtChar, function() return getgenv().FKeyAttackActive end)
                 end
             end
+
             task.wait()
         end
     end)
 end
 
 GrabTab:CreateKeybind({
-    Name = "F키 조준 킥 그랩 (SetOwner×5→Destroy×2 번갈아, 초고Hz)",
+    Name = "F키 조준 킥 그랩 (SetOwner 600Hz / Destroy 200Hz, Torso 전용)",
     CurrentKeybind = "F",
     Callback = function()
         if not getgenv().KickGrabActive then getgenv().KickGrabActive = true end
@@ -236,7 +244,7 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
 
-    -- ── 물리 루프: AlignPosition 이중화 + CF 없음
+    -- ── 물리 루프: AlignPos 이중화 / 원거리 CF 접근
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -254,15 +262,16 @@ local function startKickLoop()
 
             local dist = (tHRP.Position - myHRP.Position).Magnitude
 
-            -- 원거리: CF(PivotTo) 대신 물리 velocity로 접근
+            -- ★ 원거리: CF(PivotTo) 텔레포트
             if dist > 30 then
-                local dir = (tHRP.Position - myHRP.Position).Unit
-                myHRP.AssemblyLinearVelocity = dir * 80 + Vector3.new(0, 20, 0)
+                pcall(function()
+                    myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
+                end)
                 task.wait(0.015)
                 continue
             end
 
-            -- ★ AlignPosition / AlignOrientation 이중화 (초강력 고정)
+            -- ★ AlignPosition / AlignOrientation 이중화 (CF 없음)
             if not tHRP:FindFirstChild("KickAlign") then
                 for _, v in pairs(tHRP:GetChildren()) do
                     if v:IsA("BodyPosition") or v:IsA("BodyGyro")
@@ -277,62 +286,42 @@ local function startKickLoop()
                 local att0b = Instance.new("Attachment"); att0b.Name = "KickAtt0b"; att0b.Parent = tHRP
                 local att1b = Instance.new("Attachment"); att1b.Name = "KickAtt1b"; att1b.Parent = workspace.Terrain
 
-                -- Primary AlignPosition
                 local alignPos = Instance.new("AlignPosition")
                 alignPos.Name = "KickAlign"
-                alignPos.Attachment0 = att0
-                alignPos.Attachment1 = att1
-                alignPos.MaxForce = math.huge
-                alignPos.MaxVelocity = math.huge
-                alignPos.Responsiveness = 200
-                alignPos.RigidityEnabled = true
+                alignPos.Attachment0 = att0; alignPos.Attachment1 = att1
+                alignPos.MaxForce = math.huge; alignPos.MaxVelocity = math.huge
+                alignPos.Responsiveness = 200; alignPos.RigidityEnabled = true
                 alignPos.Parent = tHRP
 
-                -- Secondary AlignPosition (중복 강화)
                 local alignPos2 = Instance.new("AlignPosition")
                 alignPos2.Name = "KickAlign2"
-                alignPos2.Attachment0 = att0b
-                alignPos2.Attachment1 = att1b
-                alignPos2.MaxForce = math.huge
-                alignPos2.MaxVelocity = math.huge
-                alignPos2.Responsiveness = 200
-                alignPos2.RigidityEnabled = true
+                alignPos2.Attachment0 = att0b; alignPos2.Attachment1 = att1b
+                alignPos2.MaxForce = math.huge; alignPos2.MaxVelocity = math.huge
+                alignPos2.Responsiveness = 200; alignPos2.RigidityEnabled = true
                 alignPos2.Parent = tHRP
 
-                -- Primary AlignOrientation (CF 없음, 양쪽 attachment 기본 identity)
                 local alignRot = Instance.new("AlignOrientation")
                 alignRot.Name = "KickRot"
-                alignRot.Attachment0 = att0
-                alignRot.Attachment1 = att1
-                alignRot.MaxTorque = math.huge
-                alignRot.MaxAngularVelocity = math.huge
-                alignRot.Responsiveness = 200
-                alignRot.RigidityEnabled = true
+                alignRot.Attachment0 = att0; alignRot.Attachment1 = att1
+                alignRot.MaxTorque = math.huge; alignRot.MaxAngularVelocity = math.huge
+                alignRot.Responsiveness = 200; alignRot.RigidityEnabled = true
                 alignRot.Parent = tHRP
 
-                -- Secondary AlignOrientation
                 local alignRot2 = Instance.new("AlignOrientation")
                 alignRot2.Name = "KickRot2"
-                alignRot2.Attachment0 = att0b
-                alignRot2.Attachment1 = att1b
-                alignRot2.MaxTorque = math.huge
-                alignRot2.MaxAngularVelocity = math.huge
-                alignRot2.Responsiveness = 200
-                alignRot2.RigidityEnabled = true
+                alignRot2.Attachment0 = att0b; alignRot2.Attachment1 = att1b
+                alignRot2.MaxTorque = math.huge; alignRot2.MaxAngularVelocity = math.huge
+                alignRot2.Responsiveness = 200; alignRot2.RigidityEnabled = true
                 alignRot2.Parent = tHRP
             end
 
-            -- ★ Attachment WorldPosition만 사용 (CF 없음)
-            local align = tHRP:FindFirstChild("KickAlign")
-            if align and align.Attachment1 then
-                align.Attachment1.WorldPosition = myHRP.Position + Vector3.new(0, 20, 0)
+            local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+            for _, name in ipairs({"KickAlign", "KickAlign2"}) do
+                local a = tHRP:FindFirstChild(name)
+                if a and a.Attachment1 then
+                    a.Attachment1.WorldPosition = targetPos
+                end
             end
-            local align2 = tHRP:FindFirstChild("KickAlign2")
-            if align2 and align2.Attachment1 then
-                align2.Attachment1.WorldPosition = myHRP.Position + Vector3.new(0, 20, 0)
-            end
-
-            -- rot.CFrame 제거됨 (AlignOrientation이 attachment로 자동 처리)
 
             tHRP.AssemblyLinearVelocity = Vector3.zero
             tHRP.AssemblyAngularVelocity = Vector3.zero
@@ -343,10 +332,19 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: 프레임당 5사이클 (SetOwner×25→Destroy×10 per frame)
+    -- ── ★ 200 cycle/s 누적기 (SetOwner 600Hz / Destroy 200Hz)
     task.spawn(function()
+        local lastTime = os.clock()
+        local acc = 0
         while kickLoopRunning do
             if not selectedKickPlayer then break end
+
+            local now = os.clock()
+            local dt = now - lastTime
+            lastTime = now
+            acc = acc + dt * CYCLE_HZ
+            local cycles = math.floor(acc)
+            acc = acc - cycles
 
             local tChar = selectedKickPlayer.Character
             local torso = getTargetTorso(tChar)
@@ -354,8 +352,7 @@ local function startKickLoop()
 
             if torso and myHRP and torso.Parent then
                 local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
-                -- ★ 프레임당 5사이클
-                for cycle = 1, 5 do
+                for i = 1, cycles do
                     if not kickLoopRunning then break end
                     fireAlternating(torso, lookCF, tChar, function() return kickLoopRunning end)
                 end
@@ -382,7 +379,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 (SetOwner×5→Destroy×2 번갈아 / 초고Hz / AlignPos 이중화)",
+    Name = "블롭맨 오너 킥 (SetOwner 600Hz / Destroy 200Hz, Torso 전용, 원거리 CF)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -538,6 +535,6 @@ SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Not
 
 Rayfield:Notify({
     Title = "로딩 완료",
-    Content = "SetOwner×5→Destroy×2 번갈아, 프레임당 5사이클(초고Hz) / AlignPosition 이중화 / CF 제거",
+    Content = "SetOwner 600Hz + Destroy 200Hz (Torso 전용) / 200 cycles/s 누적기",
     Duration = 3
 })
