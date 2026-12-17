@@ -24,14 +24,8 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ FPS 독립 스케줄러 상수
---   CYCLE_TIME = 0.003 → 333.3 사이클/초
---   → SetOwner 1000 Hz (3회/사이클) / Destroy 667 Hz (2회/사이클)
+-- ★ SetOwner × 3 @ 1000Hz → Destroy × 2 @ 1000Hz (정밀 1ms 간격, os.clock 스핀락)
 --=============================================
-local CYCLE_TIME = 0.003
-local MAX_BURST  = 8      -- 한 프레임 최대 배치 사이클
-local MAX_ACCUM  = 0.024  -- 최대 누적 (8 사이클 상한)
-
 local function fireDestroy(targetPart)
     if not targetPart or not targetPart.Parent then return end
     pcall(function()
@@ -39,17 +33,23 @@ local function fireDestroy(targetPart)
     end)
 end
 
--- (동기) SetOwner × 3 → Destroy × 2, wait 없음
-local function fireKickCycleSync(torso, lookCF, tChar, isActive)
-    if not torso or not torso.Parent then return end
+local function fireKickCycle(torso, lookCF, tChar, isActive)
+    -- (1) SetNetworkOwner × 3 @ 1000Hz (정밀 1ms 간격, busy-wait)
+    local startTime = os.clock()
     for i = 1, 3 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
             rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
         end)
+        -- ★ 진짜 1ms 정밀 대기 (task.wait은 최소 ~16ms라 못씀)
+        local waitUntil = startTime + i * 0.001
+        while os.clock() < waitUntil do end
     end
+
+    -- (2) Destroy × 2 @ 1000Hz (정밀 1ms 간격, torso/HRP 번갈아)
     local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+    local destroyStart = os.clock()
     for i = 1, 2 do
         if not isActive() then return end
         if i % 2 == 1 then
@@ -61,15 +61,8 @@ local function fireKickCycleSync(torso, lookCF, tChar, isActive)
                 fireDestroy(torso)
             end
         end
-    end
-end
-
--- (배치) 누적 시간 기반으로 N 사이클 즉시 발사
-local function fireKickCycles(count, torso, lookCF, tChar, isActive)
-    for _ = 1, count do
-        if not isActive() then return end
-        if not torso or not torso.Parent then return end
-        fireKickCycleSync(torso, lookCF, tChar, isActive)
+        local waitUntil = destroyStart + i * 0.001
+        while os.clock() < waitUntil do end
     end
 end
 
@@ -115,32 +108,26 @@ local function startFKeyAttack(targetPlayer)
         tgtRoot.AssemblyLinearVelocity = Vector3.zero
         if tgtHum then tgtHum.PlatformStand = true end
 
-        -- CF 법 유지
+        -- CF 법 유지 (건드리지 않음)
         local camCF = camera.CFrame
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
     end)
 
-    -- ★ FPS 독립 발사 루프 (accumulator)
     task.spawn(function()
-        local accumulated = 0
         while fFireLoopRunning and getgenv().FKeyAttackActive do
-            accumulated = accumulated + RunService.Heartbeat:Wait()
-            if accumulated > MAX_ACCUM then accumulated = MAX_ACCUM end
+            local tgtChar = fAttackTarget and fAttackTarget.Character
+            local torso = getTargetTorso(tgtChar)
+            local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
-            local cyclesToFire = math.floor(accumulated / CYCLE_TIME)
-            if cyclesToFire > 0 then
-                if cyclesToFire > MAX_BURST then cyclesToFire = MAX_BURST end
-                accumulated = accumulated - cyclesToFire * CYCLE_TIME
-
-                local tgtChar = fAttackTarget and fAttackTarget.Character
-                local torso = getTargetTorso(tgtChar)
-                local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-
-                if torso and myRoot and torso.Parent and (myRoot.Position - torso.Position).Magnitude <= 30 then
+            if torso and myRoot and torso.Parent then
+                if (myRoot.Position - torso.Position).Magnitude <= 30 then
                     local lookCF = CFrame.lookAt(myRoot.Position, torso.Position)
-                    fireKickCycles(cyclesToFire, torso, lookCF, tgtChar,
-                        function() return getgenv().FKeyAttackActive end)
+                    fireKickCycle(torso, lookCF, tgtChar, function() return getgenv().FKeyAttackActive end)
+                else
+                    task.wait(0.015)
                 end
+            else
+                task.wait(0.015)
             end
         end
     end)
@@ -196,8 +183,49 @@ KickTab:CreateInput({
 
 local function startKickLoop()
     kickLoopRunning = true
+    getgenv().KickPinningConns = {}
 
-    -- ── 매 프레임 Heartbeat: WorldPosition + 속도 0 유지 ──
+    -- ── [강화 #1] RenderStepped 고속 핀닝 ──
+    local renderConn
+    renderConn = RunService.RenderStepped:Connect(function()
+        if not kickLoopRunning then
+            if renderConn then renderConn:Disconnect() end
+            return
+        end
+        if not selectedKickPlayer then return end
+        local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+        local tChar = selectedKickPlayer.Character
+        local tHRP  = tChar and tChar:FindFirstChild("HumanoidRootPart")
+        if not (myHRP and tHRP) then return end
+        if not tHRP:FindFirstChild("KickAlign") then return end
+
+        local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+        local mainAtt = workspace.Terrain:FindFirstChild("KickMainAtt")
+        if mainAtt then mainAtt.WorldPosition = targetPos end
+        local rotAtt = workspace.Terrain:FindFirstChild("KickRotAtt")
+        if rotAtt then
+            rotAtt.WorldPosition = targetPos
+            rotAtt.WorldOrientation = Vector3.zero
+        end
+        local secondPart = tChar:FindFirstChild("UpperTorso")
+            or tChar:FindFirstChild("Torso")
+            or tChar:FindFirstChild("Head")
+        local secondAtt = workspace.Terrain:FindFirstChild("KickSecondAtt")
+        if secondPart and secondAtt then
+            local off = secondPart:GetAttribute("KickOffset") or Vector3.new(0, 3, 0)
+            secondAtt.WorldPosition = targetPos + off
+        end
+
+        for _, part in pairs(tChar:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.AssemblyLinearVelocity = Vector3.zero
+                part.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end)
+    table.insert(getgenv().KickPinningConns, renderConn)
+
+    -- ── [강화 #2] Heartbeat: 앵커 + 전신 속도 0 ──
     task.spawn(function()
         local conn
         conn = RunService.Heartbeat:Connect(function()
@@ -208,25 +236,36 @@ local function startKickLoop()
             if not selectedKickPlayer then return end
             local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
-            local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
+            local tHRP  = tChar and tChar:FindFirstChild("HumanoidRootPart")
             if not (myHRP and tHRP) then return end
             if not tHRP:FindFirstChild("KickAlign") then return end
 
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-            local align = tHRP:FindFirstChild("KickAlign")
-            if align and align.Attachment1 then
-                align.Attachment1.WorldPosition = targetPos
+            local mainAtt = workspace.Terrain:FindFirstChild("KickMainAtt")
+            if mainAtt then mainAtt.WorldPosition = targetPos end
+            local rotAtt = workspace.Terrain:FindFirstChild("KickRotAtt")
+            if rotAtt then
+                rotAtt.WorldPosition = targetPos
+                rotAtt.WorldOrientation = Vector3.zero
             end
-            local align2 = tHRP:FindFirstChild("KickAlign2")
-            if align2 and align2.Attachment1 then
-                align2.Attachment1.WorldPosition = targetPos
+            local secondPart = tChar:FindFirstChild("UpperTorso")
+                or tChar:FindFirstChild("Torso")
+                or tChar:FindFirstChild("Head")
+            local secondAtt = workspace.Terrain:FindFirstChild("KickSecondAtt")
+            if secondPart and secondAtt then
+                local off = secondPart:GetAttribute("KickOffset") or Vector3.new(0, 3, 0)
+                secondAtt.WorldPosition = targetPos + off
             end
-            tHRP.AssemblyLinearVelocity = Vector3.zero
-            tHRP.AssemblyAngularVelocity = Vector3.zero
+            for _, part in pairs(tChar:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.AssemblyLinearVelocity = Vector3.zero
+                    part.AssemblyAngularVelocity = Vector3.zero
+                end
+            end
         end)
     end)
 
-    -- ── 물리 루프 (AlignPosition 이중 강화) ──
+    -- ── [강화 #3] 물리 루프: 2점 핀 + BodyPosition/BodyGyro 이중 잠금 ──
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -235,7 +274,7 @@ local function startKickLoop()
             local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar  = selectedKickPlayer.Character
             local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            local tHum   = tChar and tChar:FindFirstChild("Humanoid")
+            local tHum   = tChar and tChar:FindFirstChildOfClass("Humanoid")
 
             if not (myChar and myHRP and tHRP and tHum and tHum.Health > 0) then
                 task.wait(0.015)
@@ -244,6 +283,7 @@ local function startKickLoop()
 
             local dist = (tHRP.Position - myHRP.Position).Magnitude
 
+            -- ★ CF법 유지 (건드리지 않음) ★
             if dist > 30 then
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
@@ -252,22 +292,52 @@ local function startKickLoop()
                 continue
             end
 
+            -- ── 제약 조건 생성 (최초 1회 or 재생성) ──
             if not tHRP:FindFirstChild("KickAlign") then
-                for _, v in pairs(tHRP:GetChildren()) do
-                    if v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition")
-                        or v:IsA("AlignOrientation") or v:IsA("BodyVelocity") or v:IsA("BodyAngularVelocity") then
-                        v:Destroy()
+                for _, part in pairs(tChar:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        for _, v in pairs(part:GetChildren()) do
+                            if v.Name:find("Kick") then v:Destroy() end
+                        end
                     end
                 end
-                local att0 = Instance.new("Attachment", tHRP); att0.Name = "KickAtt0"
-                local att1 = Instance.new("Attachment", workspace.Terrain); att1.Name = "KickAtt1"
-                local att2 = Instance.new("Attachment", tHRP); att2.Name = "KickAtt2"
-                local att3 = Instance.new("Attachment", workspace.Terrain); att3.Name = "KickAtt3"
+                for _, v in pairs(workspace.Terrain:GetChildren()) do
+                    if v.Name:find("Kick") then v:Destroy() end
+                end
+
+                local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
+
+                local mainAtt = Instance.new("Attachment", workspace.Terrain)
+                mainAtt.Name = "KickMainAtt"
+                mainAtt.WorldPosition = targetPos
+
+                local rotAtt = Instance.new("Attachment", workspace.Terrain)
+                rotAtt.Name = "KickRotAtt"
+                rotAtt.WorldPosition = targetPos
+                rotAtt.WorldOrientation = Vector3.zero
+
+                local secondPart = tChar:FindFirstChild("UpperTorso")
+                    or tChar:FindFirstChild("Torso")
+                    or tChar:FindFirstChild("Head")
+                if secondPart then
+                    local offset = secondPart.Position - tHRP.Position
+                    secondPart:SetAttribute("KickOffset", offset)
+                    local secondAtt = Instance.new("Attachment", workspace.Terrain)
+                    secondAtt.Name = "KickSecondAtt"
+                    secondAtt.WorldPosition = targetPos + offset
+                    secondAtt.WorldOrientation = Vector3.zero
+                end
+
+                -- ===== HRP 핀닝 =====
+                local hrpAtt = Instance.new("Attachment", tHRP)
+                hrpAtt.Name = "KickAtt0"
+                local hrpAtt2 = Instance.new("Attachment", tHRP)
+                hrpAtt2.Name = "KickAtt2"
 
                 local alignPos = Instance.new("AlignPosition")
                 alignPos.Name = "KickAlign"
-                alignPos.Attachment0 = att0
-                alignPos.Attachment1 = att1
+                alignPos.Attachment0 = hrpAtt
+                alignPos.Attachment1 = mainAtt
                 alignPos.MaxForce = math.huge
                 alignPos.MaxVelocity = math.huge
                 alignPos.Responsiveness = 10000
@@ -276,8 +346,8 @@ local function startKickLoop()
 
                 local alignPos2 = Instance.new("AlignPosition")
                 alignPos2.Name = "KickAlign2"
-                alignPos2.Attachment0 = att2
-                alignPos2.Attachment1 = att3
+                alignPos2.Attachment0 = hrpAtt2
+                alignPos2.Attachment1 = mainAtt
                 alignPos2.MaxForce = math.huge
                 alignPos2.MaxVelocity = math.huge
                 alignPos2.Responsiveness = 10000
@@ -286,17 +356,19 @@ local function startKickLoop()
 
                 local alignRot = Instance.new("AlignOrientation")
                 alignRot.Name = "KickRot"
-                alignRot.Attachment0 = att0
+                alignRot.Attachment0 = hrpAtt
+                alignRot.Attachment1 = rotAtt
                 alignRot.MaxTorque = math.huge
-                alignRot.Responsiveness = 1000
+                alignRot.Responsiveness = 10000
                 alignRot.RigidityEnabled = true
                 alignRot.Parent = tHRP
 
                 local alignRot2 = Instance.new("AlignOrientation")
                 alignRot2.Name = "KickRot2"
-                alignRot2.Attachment0 = att2
+                alignRot2.Attachment0 = hrpAtt2
+                alignRot2.Attachment1 = rotAtt
                 alignRot2.MaxTorque = math.huge
-                alignRot2.Responsiveness = 1000
+                alignRot2.Responsiveness = 10000
                 alignRot2.RigidityEnabled = true
                 alignRot2.Parent = tHRP
 
@@ -306,28 +378,85 @@ local function startKickLoop()
                 bv.Velocity = Vector3.zero
                 bv.P = 100000
                 bv.Parent = tHRP
+
+                -- ★ [신규] BodyPosition (레거시 추가 위치 잠금)
+                local bp = Instance.new("BodyPosition")
+                bp.Name = "KickPos"
+                bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                bp.Position = targetPos
+                bp.P = 100000
+                bp.D = 1000
+                bp.Parent = tHRP
+
+                -- ★ [신규] BodyGyro (레거시 추가 회전 잠금)
+                local bg = Instance.new("BodyGyro")
+                bg.Name = "KickGyro"
+                bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+                bg.CFrame = CFrame.new(targetPos)
+                bg.P = 100000
+                bg.D = 1000
+                bg.Parent = tHRP
+
+                -- ===== 두 번째 파트 (Torso/Head) 핀닝 =====
+                if secondPart and workspace.Terrain:FindFirstChild("KickSecondAtt") then
+                    local secondAtt = workspace.Terrain.KickSecondAtt
+                    local secAtt0 = Instance.new("Attachment", secondPart)
+                    secAtt0.Name = "KickSecAtt0"
+
+                    local secAlign = Instance.new("AlignPosition")
+                    secAlign.Name = "KickSecAlign"
+                    secAlign.Attachment0 = secAtt0
+                    secAlign.Attachment1 = secondAtt
+                    secAlign.MaxForce = math.huge
+                    secAlign.MaxVelocity = math.huge
+                    secAlign.Responsiveness = 10000
+                    secAlign.RigidityEnabled = true
+                    secAlign.Parent = secondPart
+
+                    local secAlignRot = Instance.new("AlignOrientation")
+                    secAlignRot.Name = "KickSecRot"
+                    secAlignRot.Attachment0 = secAtt0
+                    secAlignRot.Attachment1 = secondAtt
+                    secAlignRot.MaxTorque = math.huge
+                    secAlignRot.Responsiveness = 10000
+                    secAlignRot.RigidityEnabled = true
+                    secAlignRot.Parent = secondPart
+                end
             end
 
+            -- ── 앵커 월드 위치 갱신 ──
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-            local align = tHRP:FindFirstChild("KickAlign")
-            if align and align.Attachment1 then
-                align.Attachment1.WorldPosition = targetPos
+            local mainAtt = workspace.Terrain:FindFirstChild("KickMainAtt")
+            if mainAtt then mainAtt.WorldPosition = targetPos end
+            local rotAtt = workspace.Terrain:FindFirstChild("KickRotAtt")
+            if rotAtt then
+                rotAtt.WorldPosition = targetPos
+                rotAtt.WorldOrientation = Vector3.zero
             end
-            local align2 = tHRP:FindFirstChild("KickAlign2")
-            if align2 and align2.Attachment1 then
-                align2.Attachment1.WorldPosition = targetPos
+
+            local secondPart = tChar:FindFirstChild("UpperTorso")
+                or tChar:FindFirstChild("Torso")
+                or tChar:FindFirstChild("Head")
+            local secondAtt = workspace.Terrain:FindFirstChild("KickSecondAtt")
+            if secondPart and secondAtt then
+                local off = secondPart:GetAttribute("KickOffset") or Vector3.new(0, 3, 0)
+                secondAtt.WorldPosition = targetPos + off
             end
 
-            local rot = tHRP:FindFirstChild("KickRot")
-            if rot then rot.CFrame = CFrame.Angles(0, 0, 0) end
-            local rot2 = tHRP:FindFirstChild("KickRot2")
-            if rot2 then rot2.CFrame = CFrame.Angles(0, 0, 0) end
+            -- ── 레거시 제약 타겟 갱신 ──
+            local bp = tHRP:FindFirstChild("KickPos")
+            if bp then bp.Position = targetPos end
+            local bg = tHRP:FindFirstChild("KickGyro")
+            if bg then bg.CFrame = CFrame.new(targetPos) end
 
-            local bv = tHRP:FindFirstChild("KickVel")
-            if bv then bv.Velocity = Vector3.zero end
+            -- ★ 전신 속도 0
+            for _, part in pairs(tChar:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.AssemblyLinearVelocity = Vector3.zero
+                    part.AssemblyAngularVelocity = Vector3.zero
+                end
+            end
 
-            tHRP.AssemblyLinearVelocity = Vector3.zero
-            tHRP.AssemblyAngularVelocity = Vector3.zero
             tHum.PlatformStand = true
             tHum:ChangeState(Enum.HumanoidStateType.Physics)
 
@@ -335,29 +464,20 @@ local function startKickLoop()
         end
     end)
 
-    -- ★ FPS 독립 발사 루프 (accumulator)
+    -- ── 발사 루프: SetOwner × 3 @ 1000Hz → Destroy × 2 @ 1000Hz ──
     task.spawn(function()
-        local accumulated = 0
         while kickLoopRunning do
             if not selectedKickPlayer then break end
 
-            accumulated = accumulated + RunService.Heartbeat:Wait()
-            if accumulated > MAX_ACCUM then accumulated = MAX_ACCUM end
+            local tChar = selectedKickPlayer.Character
+            local torso = getTargetTorso(tChar)
+            local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
-            local cyclesToFire = math.floor(accumulated / CYCLE_TIME)
-            if cyclesToFire > 0 then
-                if cyclesToFire > MAX_BURST then cyclesToFire = MAX_BURST end
-                accumulated = accumulated - cyclesToFire * CYCLE_TIME
-
-                local tChar = selectedKickPlayer.Character
-                local torso = getTargetTorso(tChar)
-                local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-
-                if torso and myHRP and torso.Parent then
-                    local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
-                    fireKickCycles(cyclesToFire, torso, lookCF, tChar,
-                        function() return kickLoopRunning end)
-                end
+            if torso and myHRP and torso.Parent then
+                local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
+                fireKickCycle(torso, lookCF, tChar, function() return kickLoopRunning end)
+            else
+                task.wait(0.015)
             end
         end
     end)
@@ -365,12 +485,28 @@ end
 
 local function stopKickLoop()
     kickLoopRunning = false
+
+    if getgenv().KickPinningConns then
+        for _, conn in pairs(getgenv().KickPinningConns) do
+            pcall(function() conn:Disconnect() end)
+        end
+        getgenv().KickPinningConns = nil
+    end
+
+    -- Terrain 앵커 정리
+    for _, v in pairs(workspace.Terrain:GetChildren()) do
+        if v.Name:find("Kick") then v:Destroy() end
+    end
+
+    -- 대상 제약 조건 전신 정리
     if selectedKickPlayer and selectedKickPlayer.Character then
-        local tHRP = selectedKickPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if tHRP then
-            for _, v in pairs(tHRP:GetChildren()) do
-                if v:IsA("AlignPosition") or v:IsA("AlignOrientation") or v:IsA("BodyVelocity") then
-                    v:Destroy()
+        for _, part in pairs(selectedKickPlayer.Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                for _, v in pairs(part:GetChildren()) do
+                    if v.Name:find("Kick") then v:Destroy() end
+                end
+                if part:GetAttribute("KickOffset") then
+                    part:SetAttribute("KickOffset", nil)
                 end
             end
         end
@@ -378,7 +514,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (FPS독립 SetOwner 1000Hz / Destroy 667Hz)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×3@1000Hz → Destroy×2@1000Hz / 토르소+HRP)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -532,4 +668,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "FPS독립 스케줄러 / SetOwner 1000Hz · Destroy 667Hz (3:2)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×3@1000Hz → Destroy×2@1000Hz (정밀 os.clock 스핀락) / 이중 AlignPosition+BodyPos+BodyGyro 강화", Duration = 3})
