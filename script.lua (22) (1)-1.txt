@@ -24,8 +24,14 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ SetOwner × 3 @ 500Hz → Destroy × 2 @ 1000Hz (torso/HRP 번갈아)
+-- ★ FPS 독립 스케줄러 상수
+--   CYCLE_TIME = 0.003 → 333.3 사이클/초
+--   → SetOwner 1000 Hz (3회/사이클) / Destroy 667 Hz (2회/사이클)
 --=============================================
+local CYCLE_TIME = 0.003
+local MAX_BURST  = 8      -- 한 프레임 최대 배치 사이클
+local MAX_ACCUM  = 0.024  -- 최대 누적 (8 사이클 상한)
+
 local function fireDestroy(targetPart)
     if not targetPart or not targetPart.Parent then return end
     pcall(function()
@@ -33,18 +39,16 @@ local function fireDestroy(targetPart)
     end)
 end
 
-local function fireKickCycle(torso, lookCF, tChar, isActive)
-    -- (1) SetNetworkOwner × 3 @ 500Hz (2ms 간격 유지)
+-- (동기) SetOwner × 3 → Destroy × 2, wait 없음
+local function fireKickCycleSync(torso, lookCF, tChar, isActive)
+    if not torso or not torso.Parent then return end
     for i = 1, 3 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
             rs.GrabEvents.SetNetworkOwner:FireServer(torso, lookCF)
         end)
-        task.wait(0.002)
     end
-
-    -- (2) Destroy × 2 @ 1000Hz (1ms 간격, torso/HRP 번갈아)
     local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
     for i = 1, 2 do
         if not isActive() then return end
@@ -57,7 +61,15 @@ local function fireKickCycle(torso, lookCF, tChar, isActive)
                 fireDestroy(torso)
             end
         end
-        task.wait(0.001)
+    end
+end
+
+-- (배치) 누적 시간 기반으로 N 사이클 즉시 발사
+local function fireKickCycles(count, torso, lookCF, tChar, isActive)
+    for _ = 1, count do
+        if not isActive() then return end
+        if not torso or not torso.Parent then return end
+        fireKickCycleSync(torso, lookCF, tChar, isActive)
     end
 end
 
@@ -103,26 +115,32 @@ local function startFKeyAttack(targetPlayer)
         tgtRoot.AssemblyLinearVelocity = Vector3.zero
         if tgtHum then tgtHum.PlatformStand = true end
 
-        -- CF 법 유지 (건드리지 않음)
+        -- CF 법 유지
         local camCF = camera.CFrame
         pcall(function() tgtRoot.CFrame = CFrame.new(camCF.Position + camCF.LookVector * 20) end)
     end)
 
+    -- ★ FPS 독립 발사 루프 (accumulator)
     task.spawn(function()
+        local accumulated = 0
         while fFireLoopRunning and getgenv().FKeyAttackActive do
-            local tgtChar = fAttackTarget and fAttackTarget.Character
-            local torso = getTargetTorso(tgtChar)
-            local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+            accumulated = accumulated + RunService.Heartbeat:Wait()
+            if accumulated > MAX_ACCUM then accumulated = MAX_ACCUM end
 
-            if torso and myRoot and torso.Parent then
-                if (myRoot.Position - torso.Position).Magnitude <= 30 then
+            local cyclesToFire = math.floor(accumulated / CYCLE_TIME)
+            if cyclesToFire > 0 then
+                if cyclesToFire > MAX_BURST then cyclesToFire = MAX_BURST end
+                accumulated = accumulated - cyclesToFire * CYCLE_TIME
+
+                local tgtChar = fAttackTarget and fAttackTarget.Character
+                local torso = getTargetTorso(tgtChar)
+                local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+
+                if torso and myRoot and torso.Parent and (myRoot.Position - torso.Position).Magnitude <= 30 then
                     local lookCF = CFrame.lookAt(myRoot.Position, torso.Position)
-                    fireKickCycle(torso, lookCF, tgtChar, function() return getgenv().FKeyAttackActive end)
-                else
-                    task.wait(0.015)
+                    fireKickCycles(cyclesToFire, torso, lookCF, tgtChar,
+                        function() return getgenv().FKeyAttackActive end)
                 end
-            else
-                task.wait(0.015)
             end
         end
     end)
@@ -179,7 +197,7 @@ KickTab:CreateInput({
 local function startKickLoop()
     kickLoopRunning = true
 
-    -- ── [강화] 매 프레임 Heartbeat: WorldPosition + 속도 0 유지 ──
+    -- ── 매 프레임 Heartbeat: WorldPosition + 속도 0 유지 ──
     task.spawn(function()
         local conn
         conn = RunService.Heartbeat:Connect(function()
@@ -227,7 +245,6 @@ local function startKickLoop()
             local dist = (tHRP.Position - myHRP.Position).Magnitude
 
             if dist > 30 then
-                -- CF 법 유지 (건드리지 않음)
                 pcall(function()
                     myChar:PivotTo(tHRP.CFrame * CFrame.new(0, 2, 4))
                 end)
@@ -318,20 +335,29 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: SetOwner × 3 @ 500Hz → Destroy × 2 @ 1000Hz ──
+    -- ★ FPS 독립 발사 루프 (accumulator)
     task.spawn(function()
+        local accumulated = 0
         while kickLoopRunning do
             if not selectedKickPlayer then break end
 
-            local tChar = selectedKickPlayer.Character
-            local torso = getTargetTorso(tChar)
-            local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+            accumulated = accumulated + RunService.Heartbeat:Wait()
+            if accumulated > MAX_ACCUM then accumulated = MAX_ACCUM end
 
-            if torso and myHRP and torso.Parent then
-                local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
-                fireKickCycle(torso, lookCF, tChar, function() return kickLoopRunning end)
-            else
-                task.wait(0.015)
+            local cyclesToFire = math.floor(accumulated / CYCLE_TIME)
+            if cyclesToFire > 0 then
+                if cyclesToFire > MAX_BURST then cyclesToFire = MAX_BURST end
+                accumulated = accumulated - cyclesToFire * CYCLE_TIME
+
+                local tChar = selectedKickPlayer.Character
+                local torso = getTargetTorso(tChar)
+                local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+
+                if torso and myHRP and torso.Parent then
+                    local lookCF = CFrame.lookAt(myHRP.Position, torso.Position)
+                    fireKickCycles(cyclesToFire, torso, lookCF, tChar,
+                        function() return kickLoopRunning end)
+                end
             end
         end
     end)
@@ -352,7 +378,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×3@500Hz → Destroy×2@1000Hz / 토르소+HRP)",
+    Name = "블롭맨 오너 킥 실행 (FPS독립 SetOwner 1000Hz / Destroy 667Hz)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -506,4 +532,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×3@500Hz → Destroy×2@1000Hz (Torso+HRP) / 이중 AlignPosition+BodyVelocity 강화", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "FPS독립 스케줄러 / SetOwner 1000Hz · Destroy 667Hz (3:2)", Duration = 3})
