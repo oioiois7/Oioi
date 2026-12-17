@@ -24,23 +24,18 @@ local function getTargetTorso(char)
 end
 
 --=============================================
--- ★ [변경] SetOwner × 4 @ 500Hz → Destroy × 1 @ 200Hz (토르소 + HRP)
+-- ★ SetOwner × 2 @ 500Hz → Destroy × 4 @ 1000Hz (torso/HRP 번갈아)
 --=============================================
-local function fireDestroyOnce(torso, tChar)
+local function fireDestroy(targetPart)
+    if not targetPart or not targetPart.Parent then return end
     pcall(function()
-        rs.GrabEvents.DestroyGrabLine:FireServer(torso)
+        rs.GrabEvents.DestroyGrabLine:FireServer(targetPart)
     end)
-    local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
-    if hrp and hrp ~= torso then
-        pcall(function()
-            rs.GrabEvents.DestroyGrabLine:FireServer(hrp)
-        end)
-    end
 end
 
 local function fireKickCycle(torso, lookCF, tChar, isActive)
-    -- (1) SetNetworkOwner × 4 @ 500Hz (2ms 간격 유지)
-    for i = 1, 4 do
+    -- (1) SetNetworkOwner × 2 @ 500Hz (2ms 간격 유지)
+    for i = 1, 2 do
         if not isActive() then return end
         if not torso.Parent then return end
         pcall(function()
@@ -48,11 +43,21 @@ local function fireKickCycle(torso, lookCF, tChar, isActive)
         end)
         task.wait(0.002)
     end
-    -- (2) Destroy × 1 @ 200Hz (5ms 간격 유지, torso + HRP)
-    if not isActive() then return end
-    if torso.Parent then
-        fireDestroyOnce(torso, tChar)
-        task.wait(0.005)
+
+    -- (2) Destroy × 4 @ 1000Hz (1ms 간격, torso/HRP 번갈아)
+    local hrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+    for i = 1, 4 do
+        if not isActive() then return end
+        if i % 2 == 1 then
+            fireDestroy(torso)
+        else
+            if hrp and hrp ~= torso then
+                fireDestroy(hrp)
+            else
+                fireDestroy(torso)
+            end
+        end
+        task.wait(0.001)   -- ★ 5ms → 1ms (1000Hz)
     end
 end
 
@@ -237,14 +242,11 @@ local function startKickLoop()
                         v:Destroy()
                     end
                 end
-                -- 1차 Attachment 페어
                 local att0 = Instance.new("Attachment", tHRP); att0.Name = "KickAtt0"
                 local att1 = Instance.new("Attachment", workspace.Terrain); att1.Name = "KickAtt1"
-                -- 2차 Attachment 페어 (이중 강성)
                 local att2 = Instance.new("Attachment", tHRP); att2.Name = "KickAtt2"
                 local att3 = Instance.new("Attachment", workspace.Terrain); att3.Name = "KickAtt3"
 
-                -- 1차 AlignPosition
                 local alignPos = Instance.new("AlignPosition")
                 alignPos.Name = "KickAlign"
                 alignPos.Attachment0 = att0
@@ -255,7 +257,6 @@ local function startKickLoop()
                 alignPos.RigidityEnabled = true
                 alignPos.Parent = tHRP
 
-                -- 2차 AlignPosition (이중 강성)
                 local alignPos2 = Instance.new("AlignPosition")
                 alignPos2.Name = "KickAlign2"
                 alignPos2.Attachment0 = att2
@@ -266,7 +267,6 @@ local function startKickLoop()
                 alignPos2.RigidityEnabled = true
                 alignPos2.Parent = tHRP
 
-                -- 1차 AlignOrientation
                 local alignRot = Instance.new("AlignOrientation")
                 alignRot.Name = "KickRot"
                 alignRot.Attachment0 = att0
@@ -275,7 +275,6 @@ local function startKickLoop()
                 alignRot.RigidityEnabled = true
                 alignRot.Parent = tHRP
 
-                -- 2차 AlignOrientation (이중 강성)
                 local alignRot2 = Instance.new("AlignOrientation")
                 alignRot2.Name = "KickRot2"
                 alignRot2.Attachment0 = att2
@@ -284,7 +283,6 @@ local function startKickLoop()
                 alignRot2.RigidityEnabled = true
                 alignRot2.Parent = tHRP
 
-                -- BodyVelocity 백업 (추가 강성 — 속도 0 유지)
                 local bv = Instance.new("BodyVelocity")
                 bv.Name = "KickVel"
                 bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
@@ -320,7 +318,7 @@ local function startKickLoop()
         end
     end)
 
-    -- ── 발사 루프: SetOwner × 4 @ 500Hz → Destroy × 1 @ 200Hz (토르소 + HRP) ──
+    -- ── 발사 루프: SetOwner × 2 @ 500Hz → Destroy × 4 @ 1000Hz ──
     task.spawn(function()
         while kickLoopRunning do
             if not selectedKickPlayer then break end
@@ -354,7 +352,7 @@ local function stopKickLoop()
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×4@500Hz → Destroy×1@200Hz / 토르소+HRP)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×2@500Hz → Destroy×4@1000Hz / 토르소+HRP)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -508,4 +506,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×4@500Hz → Destroy×1@200Hz (Torso+HRP) / 이중 AlignPosition+BodyVelocity 강화", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×2@500Hz → Destroy×4@1000Hz (Torso+HRP) / 이중 AlignPosition+BodyVelocity 강화", Duration = 3})
