@@ -17,111 +17,29 @@ local camera = workspace.CurrentCamera
 local rs = ReplicatedStorage
 
 --=============================================
--- ★ 파트 판별 헬퍼
+-- ★ 몸통 Torso 전용 헬퍼
 --=============================================
-local function sanitizePartKey(part)
-    return (part.Name:gsub("[^%w_]", "_"))
-end
-
--- ★★★ SetOwner/Destroy 대상: 몸통 Torso 전용 ★★★
 local function getMainTorso(char)
     if not char then return nil end
     return char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 end
 
--- ★★★ 고정 대상: 몸통 + 다리 ★★★
-local function getLockParts(char)
-    local parts = {}
-    if not char then return parts end
-    for _, name in ipairs({"Torso", "UpperTorso", "LowerTorso"}) do
-        local p = char:FindFirstChild(name)
-        if p then table.insert(parts, p) end
-    end
-    for _, name in ipairs({
-        "Left Leg", "Right Leg",
-        "LeftUpperLeg", "LeftLowerLeg",
-        "RightUpperLeg", "RightLowerLeg"
-    }) do
-        local p = char:FindFirstChild(name)
-        if p then table.insert(parts, p) end
-    end
-    return parts
-end
-
-local function getLegParts(char)
-    local legs = {}
-    if not char then return legs end
-    for _, name in ipairs({
-        "Left Leg", "Right Leg",
-        "LeftUpperLeg", "LeftLowerLeg",
-        "RightUpperLeg", "RightLowerLeg"
-    }) do
-        local p = char:FindFirstChild(name)
-        if p then table.insert(legs, p) end
-    end
-    return legs
+local function sanitizePartKey(part)
+    return (part.Name:gsub("[^%w_]", "_"))
 end
 
 --=============================================
--- ★★★ 정 자세 오프셋 계산 (파트 Size 기반) ★★★
---   현재 포즈 무시하고 "차렷 자세" 기준으로 오프셋 계산
+-- ★★★ 초극강 몸통 Torso 전용 고정 설치 ★★★
+--   10쌍 Align + BodyPosition×5 + BodyGyro×5
+--   + BodyVelocity×3 + BodyAngularVelocity×3
+--   + LinearVelocity×2 + VectorForce×2
 --=============================================
-local function computeStandingOffsets(tChar, mainTorso)
-    local offsets = {}
-    if not (tChar and mainTorso) then return offsets end
-    offsets[mainTorso] = Vector3.zero
+local function installTorsoLock(torso)
+    if not torso or not torso.Parent then return end
+    local pk = sanitizePartKey(torso)
 
-    local isR15 = tChar:FindFirstChild("LowerTorso") ~= nil
-
-    if not isR15 then
-        -- ── R6: Torso + Left Leg / Right Leg ──
-        for _, name in ipairs({"Left Leg", "Right Leg"}) do
-            local leg = tChar:FindFirstChild(name)
-            if leg then
-                local side = name:find("Left") and -1 or 1
-                local xOff = side * (mainTorso.Size.X/2 - leg.Size.X/2)
-                local yOff = -(mainTorso.Size.Y/2 + leg.Size.Y/2)
-                offsets[leg] = Vector3.new(xOff, yOff, 0)
-            end
-        end
-    else
-        -- ── R15: UpperTorso + LowerTorso + Upper/Lower Legs ──
-        local lowerTorso = tChar:FindFirstChild("LowerTorso")
-        if lowerTorso then
-            local yOff = -(mainTorso.Size.Y/2 + lowerTorso.Size.Y/2)
-            offsets[lowerTorso] = Vector3.new(0, yOff, 0)
-        end
-        for _, side in ipairs({"Left", "Right"}) do
-            local upperLeg = tChar:FindFirstChild(side .. "UpperLeg")
-            local lowerLeg = tChar:FindFirstChild(side .. "LowerLeg")
-            local xSign = (side == "Left") and -1 or 1
-            local base = lowerTorso or mainTorso
-            local baseOffset = offsets[base] or Vector3.zero
-
-            if upperLeg then
-                local xOff = xSign * (base.Size.X/2 - upperLeg.Size.X/2)
-                local yOff = baseOffset.Y - (base.Size.Y/2 + upperLeg.Size.Y/2)
-                offsets[upperLeg] = Vector3.new(xOff, yOff, 0)
-            end
-            if lowerLeg and upperLeg then
-                local upperOffset = offsets[upperLeg] or Vector3.zero
-                local yOff = upperOffset.Y - (upperLeg.Size.Y/2 + lowerLeg.Size.Y/2)
-                offsets[lowerLeg] = Vector3.new(upperOffset.X, yOff, 0)
-            end
-        end
-    end
-
-    return offsets
-end
-
---=============================================
--- ★★★ 초극강 파트 고정 (몸통+다리 전용) ★★★
---=============================================
-local function installPartLock(part, numAlign)
-    if not part or not part.Parent then return end
-    local pk = sanitizePartKey(part)
-
-    for _, v in pairs(part:GetChildren()) do
+    -- 기존 제약 전부 정리
+    for _, v in pairs(torso:GetChildren()) do
         if v:IsA("AlignPosition") or v:IsA("AlignOrientation")
             or v:IsA("BodyPosition") or v:IsA("BodyGyro")
             or v:IsA("BodyVelocity") or v:IsA("BodyAngularVelocity")
@@ -132,16 +50,25 @@ local function installPartLock(part, numAlign)
             v:Destroy()
         end
     end
-    local oldAttB = workspace.Terrain:FindFirstChild("KickAtt_" .. pk .. "_B")
-    if oldAttB then oldAttB:Destroy() end
+    -- Terrain 기존 Attachment 정리
+    for _, v in pairs(workspace.Terrain:GetChildren()) do
+        if v:IsA("Attachment") and v.Name == "KickAttTorsoB" then
+            v:Destroy()
+        end
+    end
 
-    local attA = Instance.new("Attachment"); attA.Name = "KickAtt_" .. pk .. "_A"; attA.Parent = part
-    local attB = Instance.new("Attachment"); attB.Name = "KickAtt_" .. pk .. "_B"; attB.Parent = workspace.Terrain
+    -- ── Attachment (파트용 A / Terrain용 B) ──
+    local attA = Instance.new("Attachment")
+    attA.Name = "KickAttTorsoA"
+    attA.Parent = torso
+    local attB = Instance.new("Attachment")
+    attB.Name = "KickAttTorsoB"
+    attB.Parent = workspace.Terrain
 
-    -- ── AlignPosition × N + AlignOrientation × N ──
-    for i = 1, numAlign do
+    -- ── ★ AlignPosition × 10 + AlignOrientation × 10 (초극강 RigidityEnabled) ──
+    for i = 1, 10 do
         local ap = Instance.new("AlignPosition")
-        ap.Name = "KickAlign_" .. pk .. "_" .. i
+        ap.Name = "KickAlign_" .. i
         ap.Attachment0 = attA
         ap.Attachment1 = attB
         ap.MaxForce = math.huge
@@ -150,88 +77,99 @@ local function installPartLock(part, numAlign)
         ap.RigidityEnabled = true
         ap.ReactionForceEnabled = false
         ap.ApplyAtCenterOfMass = true
-        ap.Parent = part
+        ap.Parent = torso
 
         local ao = Instance.new("AlignOrientation")
-        ao.Name = "KickRot_" .. pk .. "_" .. i
+        ao.Name = "KickRot_" .. i
         ao.Attachment0 = attA
+        ao.Attachment1 = attB
         ao.MaxTorque = math.huge
         ao.MaxAngularVelocity = math.huge
         ao.Responsiveness = 200
         ao.RigidityEnabled = true
         ao.ReactionTorqueEnabled = false
-        -- ★★★ 정 자세: 세계 좌표 기준 직립 (identity) ★★★
-        ao.CFrame = CFrame.Angles(0, 0, 0)
-        ao.Parent = part
+        ao.Parent = torso
     end
 
-    -- ── BodyPosition ──
-    local bp = Instance.new("BodyPosition")
-    bp.Name = "KickBP_" .. pk
-    bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-    bp.P = 1e8; bp.D = 1e5
-    bp.Position = part.Position
-    bp.Parent = part
+    -- ── ★ BodyPosition × 5 (레거시 최대값, 이중/삼중 방어) ──
+    for i = 1, 5 do
+        local bp = Instance.new("BodyPosition")
+        bp.Name = "KickBP_" .. i
+        bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bp.P = 1e9
+        bp.D = 1e6
+        bp.Position = torso.Position
+        bp.Parent = torso
+    end
 
-    -- ── BodyGyro (정 자세 직립) ──
-    local bg = Instance.new("BodyGyro")
-    bg.Name = "KickGyro_" .. pk
-    bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-    bg.CFrame = CFrame.Angles(0, 0, 0)
-    bg.P = 1e8; bg.D = 1e5
-    bg.Parent = part
+    -- ── ★ BodyGyro × 5 (최대 토크, 이중/삼중 방어) ──
+    for i = 1, 5 do
+        local bg = Instance.new("BodyGyro")
+        bg.Name = "KickGyro_" .. i
+        bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bg.CFrame = CFrame.Angles(0, 0, 0)
+        bg.P = 1e9
+        bg.D = 1e6
+        bg.Parent = torso
+    end
 
-    -- ── BodyVelocity ──
-    local bv = Instance.new("BodyVelocity")
-    bv.Name = "KickVel_" .. pk
-    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-    bv.Velocity = Vector3.zero
-    bv.P = 1e8
-    bv.Parent = part
+    -- ── ★ BodyVelocity × 3 ──
+    for i = 1, 3 do
+        local bv = Instance.new("BodyVelocity")
+        bv.Name = "KickVel_" .. i
+        bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bv.Velocity = Vector3.zero
+        bv.P = 1e9
+        bv.Parent = torso
+    end
 
-    -- ── BodyAngularVelocity ──
-    local bav = Instance.new("BodyAngularVelocity")
-    bav.Name = "KickAngVel_" .. pk
-    bav.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-    bav.AngularVelocity = Vector3.zero
-    bav.P = 1e8
-    bav.Parent = part
+    -- ── ★ BodyAngularVelocity × 3 ──
+    for i = 1, 3 do
+        local bav = Instance.new("BodyAngularVelocity")
+        bav.Name = "KickAngVel_" .. i
+        bav.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bav.AngularVelocity = Vector3.zero
+        bav.P = 1e9
+        bav.Parent = torso
+    end
 
-    -- ── LinearVelocity ──
-    local lv = Instance.new("LinearVelocity")
-    lv.Name = "KickLinearVel_" .. pk
-    lv.Attachment0 = attA
-    lv.MaxForce = math.huge
-    lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-    lv.VectorVelocity = Vector3.zero
-    lv.RelativeTo = Enum.ActuatorRelativeTo.World
-    lv.Parent = part
+    -- ── ★ LinearVelocity × 2 ──
+    for i = 1, 2 do
+        local lv = Instance.new("LinearVelocity")
+        lv.Name = "KickLinearVel_" .. i
+        lv.Attachment0 = attA
+        lv.MaxForce = math.huge
+        lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+        lv.VectorVelocity = Vector3.zero
+        lv.RelativeTo = Enum.ActuatorRelativeTo.World
+        lv.Parent = torso
+    end
 
-    -- ── VectorForce ──
-    local vf = Instance.new("VectorForce")
-    vf.Name = "KickForce_" .. pk
-    vf.Attachment0 = attA
-    vf.Force = Vector3.zero
-    vf.RelativeTo = Enum.ActuatorRelativeTo.World
-    vf.ApplyAtCenterOfMass = true
-    vf.Parent = part
+    -- ── ★ VectorForce × 2 (외력 상쇄) ──
+    for i = 1, 2 do
+        local vf = Instance.new("VectorForce")
+        vf.Name = "KickForce_" .. i
+        vf.Attachment0 = attA
+        vf.Force = Vector3.zero
+        vf.RelativeTo = Enum.ActuatorRelativeTo.World
+        vf.ApplyAtCenterOfMass = true
+        vf.Parent = torso
+    end
 end
 
-local function updatePartLock(part, targetPos)
-    if not part or not part.Parent then return end
-    local pk = sanitizePartKey(part)
+-- ★★★ 몸통 Torso 고정 갱신 ★★★
+local function updateTorsoLock(torso, targetPos)
+    if not torso or not torso.Parent then return end
 
-    local attB = workspace.Terrain:FindFirstChild("KickAtt_" .. pk .. "_B")
+    -- Terrain Attachment 위치 갱신
+    local attB = workspace.Terrain:FindFirstChild("KickAttTorsoB")
     if attB then attB.WorldPosition = targetPos end
 
-    local bp = part:FindFirstChild("KickBP_" .. pk)
-    if bp then bp.Position = targetPos end
-
-    -- ★★★ 정 자세: 모든 파트 직립 고정 ★★★
-    for _, v in pairs(part:GetChildren()) do
-        if v:IsA("BodyGyro") and v.Name:sub(1, 9) == "KickGyro_" then
-            v.CFrame = CFrame.Angles(0, 0, 0)
-        elseif v:IsA("AlignOrientation") and v.Name:sub(1, 8) == "KickRot_" then
+    -- 모든 제약 갱신
+    for _, v in pairs(torso:GetChildren()) do
+        if v:IsA("BodyPosition") and v.Name:sub(1, 7) == "KickBP_" then
+            v.Position = targetPos
+        elseif v:IsA("BodyGyro") and v.Name:sub(1, 9) == "KickGyro_" then
             v.CFrame = CFrame.Angles(0, 0, 0)
         elseif v:IsA("BodyVelocity") and v.Name:sub(1, 8) == "KickVel_" then
             v.Velocity = Vector3.zero
@@ -239,13 +177,17 @@ local function updatePartLock(part, targetPos)
             v.AngularVelocity = Vector3.zero
         elseif v:IsA("LinearVelocity") and v.Name:sub(1, 14) == "KickLinearVel_" then
             v.VectorVelocity = Vector3.zero
+        elseif v:IsA("AlignPosition") and v.Name:sub(1, 9) == "KickAlign" then
+            v.Attachment1.WorldPosition = targetPos
+        elseif v:IsA("AlignOrientation") and v.Name:sub(1, 8) == "KickRot_" then
+            v.CFrame = CFrame.Angles(0, 0, 0)
         end
     end
 end
 
-local function hasPartLock(part)
-    if not part then return false end
-    for _, v in pairs(part:GetChildren()) do
+local function hasTorsoLock(torso)
+    if not torso then return false end
+    for _, v in pairs(torso:GetChildren()) do
         if v:IsA("AlignPosition") and v.Name:sub(1, 9) == "KickAlign" then
             return true
         end
@@ -253,10 +195,11 @@ local function hasPartLock(part)
     return false
 end
 
-local function cleanAllLocks(tChar)
+local function cleanTorsoLock(tChar)
     if not tChar then return end
-    for _, part in ipairs(getLockParts(tChar)) do
-        for _, v in pairs(part:GetChildren()) do
+    local torso = getMainTorso(tChar)
+    if torso then
+        for _, v in pairs(torso:GetChildren()) do
             if v:IsA("AlignPosition") or v:IsA("AlignOrientation")
                 or v:IsA("BodyPosition") or v:IsA("BodyGyro")
                 or v:IsA("BodyVelocity") or v:IsA("BodyAngularVelocity")
@@ -267,10 +210,9 @@ local function cleanAllLocks(tChar)
                 v:Destroy()
             end
         end
-        part:SetAttribute("KickOffset", nil)
     end
     for _, v in pairs(workspace.Terrain:GetChildren()) do
-        if v:IsA("Attachment") and v.Name:sub(1, 7) == "KickAtt" then
+        if v:IsA("Attachment") and v.Name == "KickAttTorsoB" then
             v:Destroy()
         end
     end
@@ -290,7 +232,7 @@ local function fireKickCycle(torso, lookCF, tChar, isActive)
     if not isActive() then return end
     if not torso or not torso.Parent then return end
 
-    -- (0) 고정법
+    -- (0) 고정법: 속도 0 + 상태 강제
     local tHRP = tChar and tChar:FindFirstChild("HumanoidRootPart")
     local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
     if tHRP then
@@ -370,7 +312,7 @@ local function startFKeyAttack(targetPlayer)
     task.spawn(function()
         while fFireLoopRunning and getgenv().FKeyAttackActive do
             local tgtChar = fAttackTarget and fAttackTarget.Character
-            local torso = getMainTorso(tgtChar)   -- ★ 몸통 Torso 전용
+            local torso = getMainTorso(tgtChar)
             local myRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
             if torso and myRoot and torso.Parent then
@@ -435,42 +377,22 @@ KickTab:CreateInput({
     end
 })
 
--- ★★★ 몸통+다리 정 자세 고정 설치/갱신 ★★★
-local function ensureAndUpdateLocks(tChar, targetPos)
-    local mainTorso = getMainTorso(tChar)
-    if not mainTorso then return end
+-- ★★★ 몸통 Torso 전용 고정 설치/갱신 ★★★
+local function ensureAndUpdateTorsoLock(tChar, targetPos)
+    local torso = getMainTorso(tChar)
+    if not torso then return end
 
-    -- 최초 설치 (정 자세 오프셋으로 계산)
-    if not hasPartLock(mainTorso) then
-        local offsets = computeStandingOffsets(tChar, mainTorso)
-
-        -- 몸통: 6쌍
-        for _, name in ipairs({"Torso", "UpperTorso", "LowerTorso"}) do
-            local p = tChar:FindFirstChild(name)
-            if p then
-                installPartLock(p, 6)
-                p:SetAttribute("KickOffset", offsets[p] or Vector3.zero)
-            end
-        end
-        -- 다리: 각 2쌍
-        for _, leg in ipairs(getLegParts(tChar)) do
-            installPartLock(leg, 2)
-            leg:SetAttribute("KickOffset", offsets[leg] or Vector3.zero)
-        end
+    if not hasTorsoLock(torso) then
+        installTorsoLock(torso)
     end
-
-    -- 갱신 (정 자세 오프셋 유지)
-    for _, part in ipairs(getLockParts(tChar)) do
-        local offset = part:GetAttribute("KickOffset") or Vector3.zero
-        updatePartLock(part, targetPos + offset)
-    end
+    updateTorsoLock(torso, targetPos)
 end
 
--- ★★★ 몸통+다리만 속도 0 + 상태 강제 ★★★
-local function lockOnlyTorsoAndLegs(tChar, tHum)
-    for _, part in ipairs(getLockParts(tChar)) do
-        part.AssemblyLinearVelocity = Vector3.zero
-        part.AssemblyAngularVelocity = Vector3.zero
+-- ★★★ 몸통 Torso만 속도 0 + 상태 강제 ★★★
+local function lockTorsoOnly(torso, tHum)
+    if torso then
+        torso.AssemblyLinearVelocity = Vector3.zero
+        torso.AssemblyAngularVelocity = Vector3.zero
     end
     if tHum then
         tHum.PlatformStand = true
@@ -493,16 +415,16 @@ local function startKickLoop()
 
             local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
-            local tMain = getMainTorso(tChar)
+            local torso = getMainTorso(tChar)
             local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
-            if not (myHRP and tMain and tHum) then return end
+            if not (myHRP and torso and tHum) then return end
 
-            local dist = (tMain.Position - myHRP.Position).Magnitude
+            local dist = (torso.Position - myHRP.Position).Magnitude
             if dist > 30 then return end
 
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-            ensureAndUpdateLocks(tChar, targetPos)
-            lockOnlyTorsoAndLegs(tChar, tHum)
+            ensureAndUpdateTorsoLock(tChar, targetPos)
+            lockTorsoOnly(torso, tHum)
         end)
     end)
 
@@ -518,16 +440,16 @@ local function startKickLoop()
 
             local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
             local tChar = selectedKickPlayer.Character
-            local tMain = getMainTorso(tChar)
+            local torso = getMainTorso(tChar)
             local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
-            if not (myHRP and tMain and tHum) then return end
+            if not (myHRP and torso and tHum) then return end
 
-            local dist = (tMain.Position - myHRP.Position).Magnitude
+            local dist = (torso.Position - myHRP.Position).Magnitude
             if dist > 30 then return end
 
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-            ensureAndUpdateLocks(tChar, targetPos)
-            lockOnlyTorsoAndLegs(tChar, tHum)
+            ensureAndUpdateTorsoLock(tChar, targetPos)
+            lockTorsoOnly(torso, tHum)
         end)
     end)
 
@@ -540,10 +462,10 @@ local function startKickLoop()
             local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local tChar  = selectedKickPlayer.Character
             local tHRP   = tChar and tChar:FindFirstChild("HumanoidRootPart")
-            local tMain  = getMainTorso(tChar)
+            local torso  = getMainTorso(tChar)
             local tHum   = tChar and tChar:FindFirstChild("Humanoid")
 
-            if not (myChar and myHRP and tHRP and tMain and tHum and tHum.Health > 0) then
+            if not (myChar and myHRP and tHRP and torso and tHum and tHum.Health > 0) then
                 task.wait(0.015)
                 continue
             end
@@ -560,8 +482,8 @@ local function startKickLoop()
             end
 
             local targetPos = myHRP.Position + Vector3.new(0, 20, 0)
-            ensureAndUpdateLocks(tChar, targetPos)
-            lockOnlyTorsoAndLegs(tChar, tHum)
+            ensureAndUpdateTorsoLock(tChar, targetPos)
+            lockTorsoOnly(torso, tHum)
 
             task.wait(0.015)
         end
@@ -573,7 +495,7 @@ local function startKickLoop()
             if not selectedKickPlayer then break end
 
             local tChar = selectedKickPlayer.Character
-            local torso = getMainTorso(tChar)   -- ★ 몸통 Torso 전용
+            local torso = getMainTorso(tChar)
             local myHRP = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 
             if torso and myHRP and torso.Parent then
@@ -589,12 +511,12 @@ end
 local function stopKickLoop()
     kickLoopRunning = false
     if selectedKickPlayer and selectedKickPlayer.Character then
-        cleanAllLocks(selectedKickPlayer.Character)
+        cleanTorsoLock(selectedKickPlayer.Character)
     end
 end
 
 KickTab:CreateToggle({
-    Name = "블롭맨 오너 킥 실행 (SetOwner×2 → Destroy×3 / 몸통 Torso + 몸통·다리 정 자세 고정)",
+    Name = "블롭맨 오너 킥 실행 (SetOwner×2 → Destroy×3 / 몸통 Torso 전용 초극강 고정)",
     Callback = function(v)
         if v and not selectedKickPlayer then
             Rayfield:Notify({Title = "알림", Content = "먼저 타겟 닉네임을 입력해주세요!", Duration = 3})
@@ -748,4 +670,4 @@ KickTab:CreateToggle({
 local SettingsTab = Window:CreateTab("Settings", nil)
 SettingsTab:CreateButton({Name = "재설정", Callback = function() Rayfield:Notify({Title="알림", Content="초기화 완료"}) end})
 
-Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×2 → Destroy×3 (몸통 Torso 호출) / 몸통+다리 정 자세 고정 (Size 기반 오프셋 + 직립 orientation)", Duration = 3})
+Rayfield:Notify({Title = "로딩 완료", Content = "SetOwner×2 → Destroy×3 (몸통 Torso) / 몸통 Torso 전용 초극강 고정 (10쌍 Align + 5 BP + 5 BG + 3 BV + 3 BAV + 2 LV + 2 VF)", Duration = 3})
